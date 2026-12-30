@@ -839,12 +839,14 @@ def show_table(paragraph):
     """Keep the units and each option together when reading a comparison in Terminal."""
     headings, *entries = [[plain(p.strip()) for p in line.strip('|').split('|')]
                           for line in paragraph.splitlines()]
-    if headings in (['Representation', 'Manhattan', 'Cosine', 'Minkowski p = 0.5'],
+    if headings in (['Pruned method', 'Planned', 'Recorded complete', 'Marked running', 'Pending', 'Failed'],
+                    ['Representation', 'Manhattan', 'Cosine', 'Minkowski p = 0.5'],
                     ['Importance method', 'Weighted RMSE', 'Change in RMSE']):
         values = [headings] + [v for v in entries
                                if not all(re.fullmatch(r':?-+:?', item) for item in v)]
         if not entries or any(len(v) != len(headings) for v in values):
-            raise ValueError('Check the hERG Ki table for ' + headings[0])
+            label = 'Pruned' if headings[0] == 'Pruned method' else 'hERG Ki'
+            raise ValueError(f'Check the {label} table for ' + headings[0])
         widths = [max(map(len, items)) for items in zip(*values)]
         for first, *scores in values:
             print('  '.join([first.ljust(widths[0]),
@@ -878,7 +880,7 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show 42e3db320835:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show 02a61936f120:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     crop = (prefix + 'git --no-pager show 9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh '
             '| bash -s -- 9711aebae3d4')
     heading, expected = {
@@ -1239,6 +1241,11 @@ def main(argv=None):
             if args.folds == 'pretraining':
                 show_folds(pretraining, pretraining=True)
             else:
+                if args.folds in ('all', 'recorded'):
+                    for line in summary.split('\n\n', 2)[1].splitlines():
+                        if line.startswith(('Saved plan ', 'Score checks ')):
+                            print(re.sub(r' {2,}', ' · ', line))
+                    print('Earlier individual records follow.')
                 show_folds(snapshot, None if args.folds == 'all' else args.folds)
             return 0
         if args.check:
@@ -1251,19 +1258,19 @@ def main(argv=None):
             return 0
         if not any((args.paper, args.task, args.result, args.topic, args.choices is not None, args.intake is not None)):
             report = summary.split('\n\n', 2)[1].splitlines()
-            date = report[0].removeprefix('ARC on ').partition('. ')[0]
             for line in report[1:]:
-                if line.startswith('Original Pruned searches '):
-                    detail = line.removeprefix('Original Pruned searches').strip()
-                    print(f'Dated ARC report · {date} · Original Pruned searches · {detail}')
-                elif line.startswith(('Queue ', 'Saved plan ', 'Initial sweeps ',
+                if line.startswith('Saved plan '):
+                    print('Dated ARC report · ' + line.removeprefix('Saved plan').strip())
+                elif line.startswith(('Queue ', 'Ginkgo ', 'Initial sweeps ',
                                       'First paper experiments ', 'Paper 3 ')):
                     print(re.sub(r' {2,}', ' · ', line))
             action, = [line.removeprefix('Next on ARC').strip() for line in report
                        if line.startswith('Next on ARC')]
             print('Next · ' + action)
-            print(f'python3 -B {COPY or Path(__file__).resolve()} --next')
-            print('Options · --next groups, --next live, --next c33, --folds, --choices, --intake, --c33, --budget-times, --budget-winners')
+            option = '--next groups' if action.startswith('Use --next groups ') else '--next'
+            print(f'python3 -B {COPY or Path(__file__).resolve()} {option}')
+            print('Options · --next live, --folds, --choices, --intake, --c33, --budget-times, '
+                  '--budget-winners · ARC login command with --next')
             return 0
         print('From the master list. No live ARC status or result checks.')
         if args.result:

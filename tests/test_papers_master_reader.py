@@ -56,7 +56,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
-            (['--next'], '42e3db320835:tests/slurm_scripts/papers_december.py'),
+            (['--next'], '02a61936f120:tests/slurm_scripts/papers_december.py'),
             (['--next', 'times'], 'run_2026_12_18_72fe9ec7 --budget-times'),
             (['--next', 'c33'], '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
@@ -96,6 +96,36 @@ def test_live_pruned_times_use_only_the_reviewed_reader(capsys):
     assert cmd == preview + ' --budget-times'
     assert '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009 ' in cmd
     assert all(s not in cmd for s in ('--apply', 'sbatch', 'git pull', 'replan', '--install'))
+
+
+def test_later_method_totals_do_not_promote_unverified_scores(capsys):
+    import re
+
+    tasks = master.read_tasks()
+    summary = master.SUMMARY.read_text(encoding='utf-8')
+    date, folds = master.read_folds(tasks, summary)
+    verified = master._counts(folds)['verified']
+    assert master.main(['--topic', 'folds']) == 0
+    report = capsys.readouterr().out
+    methods = {}
+    for name in ('Original', 'Capped', 'Uncapped'):
+        line, = re.findall(rf'^{name} +((?:\d+ +){{4}}\d+)$', report, re.M)
+        planned, complete, running, pending, failed = map(int, line.split())
+        assert planned == complete + running + pending + failed
+        assert planned == 5 * sum(name == 'Original' or bool(t['donors']) for t in tasks.values())
+        methods[name] = planned, complete
+    assert master.main([]) == 0
+    overview = capsys.readouterr().out
+    assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
+    assert f'{sum(m[0] for m in methods.values())} Pruned searches' in overview
+    planned, complete = methods['Original']
+    assert f'{complete} of {planned} originals recorded complete' in overview
+    assert f'{verified} verified, {complete - verified} awaiting score checks' in overview
+    assert any(line.startswith('python3 -B ') and line.endswith(' --next groups')
+               for line in overview.splitlines())
+    assert master.main(['--folds', 'recorded']) == 0
+    checks = capsys.readouterr().out
+    assert date in checks and 'Score checks ·' in checks and f'{complete} of {planned}' in checks
 
 
 def test_waiting_jobs_and_ready_work_in_the_same_preview(capsys):
@@ -408,14 +438,14 @@ def test_run_without_chat_only_prints_the_pinned_reader(tmp_path, monkeypatch, c
     line, = capsys.readouterr().out.splitlines()
     assert line == master._arc_command()
     assert 'git fetch --quiet --no-tags origin similarity-metrics-study' in line
-    assert '42e3db320835:tests/slurm_scripts/papers_december.py' in line
+    assert '02a61936f120:tests/slurm_scripts/papers_december.py' in line
     assert line.endswith('> "$L" && python3 -B "$L"')
     for action in ('sbatch', 'srun ', '--apply', '--preview-id', 'git pull', ' install', ' c04', ' retries'):
         assert action not in line
     guide = tmp_path / 'guide.md'
     before = master.ARC.read_text()
     monkeypatch.setattr(master, 'ARC', guide)
-    for changed in [line + ' install', line.replace('42e3db320835', 'HEAD'),
+    for changed in [line + ' install', line.replace('02a61936f120', 'HEAD'),
                     line.replace('next.XXXXXXXX', 'RUN_SETTINGS.json')]:
         guide.write_text(before.replace(line, changed))
         assert master.main(['--next']) == 1

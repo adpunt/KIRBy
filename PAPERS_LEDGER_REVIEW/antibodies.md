@@ -4,6 +4,17 @@
 
 ## Capped and uncapped searches on 30 December
 
+**All four pauses took effect.** The pause affects new searches only. The report covered 60 Pruned searches, including the originals. The ten earlier failures on HIC and AC-SINS remain part of the 16 original antibody failures. The other nine need their latest logs checked individually.
+
+| Ginkgo task | Completed | Pending | Failed | Of those, original | With added features |
+|---|---:|---:|---:|---:|---:|
+| HIC | 0 | 8 | 7 | 5 | 2 |
+| AC-SINS | 0 | 7 | 8 | 5 | 3 |
+| Colloidal stability | 5 | 8 | 2 | 0 | 2 |
+| Titer | 5 | 8 | 2 | 0 | 2 |
+
+The first ARC check stopped before any prediction. It required eight CPUs before reading the Slurm job record. [The revised check](https://github.com/adpunt/KIRBy/commit/d3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04) verifies the current job and runs one prediction fit at a time on one CPU. It reads the latest attempt for each search, matches the training inputs and checks the predictions. In the private Mac test a simulated four-CPU session with 16G and no shell CPU count passed. The full experiment checks still require eight CPUs and 64G.
+
 **Two confirmed failures.** On `arc-c297` at 08:34:12 UTC, job `14435438` took Ginkgo HIC and `14435442` took Ginkgo AC-SINS. Both stopped after 14 seconds on capped outer fold 0, inner fold 0, using two views and the DNN internal evaluator. The [updated worker](https://github.com/adpunt/KIRBy/commit/f7c4936af48dba04d57957b40d79a90c07357daa) corrects the split. [Run the check on ARC](../PAPERS_ARC_NEXT.md#check-the-augmentation-split).
 
 Five groups supply the outer folds. After reserving one for the outer test, one for inner validation and one to assess the feature allocation, the ranking fit has two groups left. On both failed fits the groups contain 48 and 44 samples. Requesting three folds was impossible. KIRBy now trains once on each group and predicts the other. It keeps the existing three folds whenever possible. The outer folds, models and budgets are unchanged. The Papers worker still refuses a single group, misaligned group IDs or missing predictions.

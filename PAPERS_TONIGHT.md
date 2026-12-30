@@ -1,11 +1,13 @@
 # Papers 2 and 3 · master list
 
-ARC on 29 December at 15:56 UTC. Individual fold records. Later queue report below.
-Queue                         30 December, 01:28 UTC · 13 active. Gap of 248 before the reported submission. Recheck coverage before adding jobs.
-Saved plan                    All 505 Pruned searches now planned. 65 original folds recorded complete. Three newer than the dated score checks.
+ARC on 29 December at 15:56 UTC. Individual fold records only. The later totals are separate.
+Saved plan                    30 December at 03:14 UTC · 505 Pruned searches. 66 of 195 originals recorded complete. 62 verified, 4 awaiting score checks.
+Score checks                  Mpro fold 2, Doyle plates fold 1, H3K27me3 fold 0 and one unidentified fold.
+Queue                         Waiting count after submission unknown. The 248-job gap was from 01:28 UTC, before submission.
+Individual fold table         29 December at 15:56 UTC
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
-Failed searches               16 original folds matched the antibody checks. Two capped searches failed on a separate group split at 08:34 UTC.
+Ginkgo                        Four tasks paused. 19 failed searches include 10 original and 9 with added features. Two group errors confirmed.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
 First paper experiments       C04 passed privately on hERG Ki. Check C01 on CDR L3 for the 13 tasks without a DNN.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
@@ -22,14 +24,14 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 ## Where to resume
 
-**30 December, 08:34 UTC · [two capped searches](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december).** Ginkgo HIC and AC-SINS each had two groups left for a three-fold calculation. [Check the fix on ARC](PAPERS_ARC_NEXT.md#check-the-augmentation-split) before resuming paused tasks. The four small Mac checks reused their saved scores. The ARC searches still need verification.
+**30 December · ARC confirmed all four Ginkgo pauses.** The [pause report](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) counted 19 failures, 31 pending searches and 10 completed searches. At 08:34 UTC HIC and AC-SINS each had two groups left for a three-fold calculation. [Check the saved failures on ARC](PAPERS_ARC_NEXT.md#check-the-augmentation-split) before resuming. The first check stopped before any fits. The new reader checks the current allocation and uses one CPU.
 
 **[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The first preview after the addition showed a gap of 248 medium jobs. Adelaide reported submitting jobs. Check how many are waiting before adding more. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 42e3db320835:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 02a61936f120:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 **[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. Use a free session for the private C01 check.
@@ -40,7 +42,7 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 
 **The [saved results check](PAPERS_ARC_NEXT.md#check-added-features-on-herg-ki) passed.** Both [hERG Ki fits](PAPERS_LEDGER_REVIEW/searches.md#added-features-on-herg-ki) matched the original fold. Capped kept the ten original features. Uncapped added ten. [MoleculeACE](PAPERS_LEDGER_REVIEW/paper3.md#resuming-the-independent-moleculeace-comparison) passed on all 30 targets. The five training folds gave Matthews correlations from 0.934817 to 0.940739 against the supplied flags. These were private checks.
 
-**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/f7c4936af48dba04d57957b40d79a90c07357daa) supports a separate C01 check. The December reader and installer passed 92 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
+**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/d3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04) supports a separate C01 check. The December reader and installer passed 92 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
 
 **[The 16 original antibody failures have an explanation](PAPERS_LEDGER_REVIEW/antibodies.md#checking-ang2-separately).** The check found constant predictions and alternatives with finite Spearman scores on Ang2 fold 4 and on all 15 earlier folds. No retry is open. After installation, match each report to its latest attempt before release. Verify all 16 searches after the retries.
 
@@ -75,6 +77,8 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) for `run_2026_12_18_72fe9ec7`. The 26 December 11:24 UTC report verified all 46 completed original searches and found no completed experiments in either paper. The ledger changed during verification. A checkout version cannot establish what a running job loaded or which settings are active.
 
 ### Are enough jobs waiting?
+
+**After the reported submission, coverage is unknown.** The 03:14 UTC [Pruned counts](#where-are-all-195-folds) came from the ledger. The 47 searches marked running include claims that can outlast a job. Check [current waiting jobs and ready calculations](PAPERS_ARC_NEXT.md#check-the-queue-after-submission) before adding jobs.
 
 **30 December, 01:28:08 UTC · after opening the additional Pruned searches.** The [ARC reader](PAPERS_ARC_NEXT.md#run-without-the-chat) and progress check agreed. 135 waiting jobs covered 135 of 383 ready calculations by requested time. The preview called for **248 more 48-hour jobs** with eight CPUs and 64G each. The existing 72-hour job covers the longer request. There were no matching times for 366 calculations. Confirm submissions from the returned job numbers and a fresh queue reading.
 
@@ -312,7 +316,17 @@ The ledger changed during the report. The totals describe the start of the check
 
 ### Where are all 195 folds?
 
-**29 December, 18:52:57 UTC · latest totals.** Of 195 original folds, 62 passed verification, 14 were active on different jobs, 88 were ready, 15 needed FLAb views and 16 needed a reviewed retry. The detailed table below predates the new interactive jobs.
+**30 December, 03:14:19 UTC · ledger totals before the two capped failures at 08:34.** Each line counts Pruned searches for one method. The 39 tasks have five outer folds each. Of these tasks, 31 have augmentation features. The ledger records 47 running claims. Slurm activity and queue coverage at 03:14 are unknown.
+
+| Pruned method | Planned | Recorded complete | Marked running | Pending | Failed |
+|---|---:|---:|---:|---:|---:|
+| Original | 195 | 66 | 41 | 72 | 16 |
+| Capped | 155 | 0 | 6 | 149 | 0 |
+| Uncapped | 155 | 0 | 0 | 155 | 0 |
+
+**Four original scores still need checking.** Mpro fold 2, Doyle plates fold 1 and H3K27me3 fold 0 finished after the 62 verified folds. The fourth completion is unidentified. The [individual score report](PAPERS_LEDGER_REVIEW/searches.md#which-pruned-scores-are-available-before-a-fold-finishes) can check these searches before capped and uncapped finish. A count of zero verified folds with every method on these three tasks leaves the original scores unconfirmed.
+
+**29 December, 18:52:57 UTC · earlier Slurm check.** Of 195 original folds, 62 passed verification, 14 were active on different jobs, 88 were ready, 15 needed FLAb views and 16 needed a reviewed retry. The detailed table below predates the new interactive jobs.
 
 **29 December, 15:56:26 UTC.** The 39 prediction tasks have five original outer folds each. Paper 3 shares 30 tasks with Paper 2. Each fold counts once. The [budget report](PAPERS_LEDGER_REVIEW/budgets.md) verified 62 folds. The [ARC report](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) confirmed the same number recorded.
 
@@ -330,7 +344,7 @@ The ledger changed during the report. The totals describe the start of the check
 
 **[Each task and its five original folds](PAPERS_LEDGER_REVIEW/original_folds.tsv)** · Nine tasks account for 45 verified folds. Seven more account for the other 17. The workers moved from RLM fold 3 and MDR1 fold 4 to the first H3K9me3 and H3K27me3 folds respectively. Adams binding advanced to fold 0. The two QM9 dipole claims shared job `14432122`.
 
-**133 folds still need a result.** The 33 eligible retries after time limits include nine pretraining comparisons, three FLAb builds and 21 original folds. The [28 December time limits](PAPERS_LEDGER_REVIEW/timeouts_28_dec.tsv) are the starting list. The 88 ready original folds plus three builds and 14 pretraining comparisons give [105 ready calculations](#are-enough-jobs-waiting).
+**At the 29 December check, 133 folds still needed a result.** The 33 eligible retries after time limits included nine pretraining comparisons, three FLAb builds and 21 original folds. The [28 December time limits](PAPERS_LEDGER_REVIEW/timeouts_28_dec.tsv) are the starting list. The 88 ready original folds plus three builds and 14 pretraining comparisons gave [105 ready calculations](#are-enough-jobs-waiting).
 
 **15 failed twice** across Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD. The two diagnostic reports match those 15 failures. AbAgym Ang2 fold 4 accounts for the sixteenth. All 76 predictions were identical after restoring the training scale. The separate Ang2 report confirmed finite alternatives for the latest attempt. All 16 retries still need release and verification.
 
