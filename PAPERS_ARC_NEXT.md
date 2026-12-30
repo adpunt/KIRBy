@@ -119,16 +119,18 @@ This command does not open experiments. [C04 and S01](tests/slurm_scripts/runboo
 In a free ARC interactive session, paste this once. It reads the saved Pruned results for all 39 tasks using a private copy. The working checkout, results and queue stay unchanged.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show 5b0e2ec8e301:tests/slurm_scripts/papers_c33.sh | bash -s -- 5b0e2ec8e301 /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show 457ba0929349:tests/slurm_scripts/papers_c33.sh | bash -s -- 457ba0929349 /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 ```
 
 The terminal reader prints this command with `--next c33`. For the three recommended tasks, append `logd herg abagym_EGFR`. The reader also accepts `--c33 logd herg abagym_EGFR` to see the historical results without reading the live ledger. The report lists the eligible settings, the feature budgets and the seconds spent on matching Pruned settings where recorded. It shows which earlier budgets would change if C33 used five folds instead of three. [How to read the comparison](PAPERS_LEDGER_REVIEW/budgets.md#which-datasets-should-run-c33-upfront).
 
 ### After a dataset decision
 
-The [ledger command](tests/experiments/papers/budget_start.py) in `cf614dd1` still needs installation on ARC. Keep the [active checkout unchanged](#protect-a-running-search-when-the-code-changes). No dataset has been selected.
+The [ledger command](tests/experiments/papers/budget_start.py) in `457ba0929349` still needs installation on ARC. Keep the [active checkout unchanged](#protect-a-running-search-when-the-code-changes). No dataset has been selected.
 
 After agreement on a dataset and installation, `ledger.py c33-start` previews the choice. Supply `--run`, `--task` and `--folds` with the agreed values. The currently implemented comparison requires `--settings-from training_fold` and `--augmentation none`. Each outer fold uses its own Pruned settings. C33 uses original views. Pruned keeps its approved augmentation choices.
+
+For a named task with three C33 folds, the extra comparison requires `--folds 0 1 2 --add-folds 3 4`. This applies only when the task is first selected. It leaves previous choices and attempts unchanged. Tasks already covering all five use `--folds 0 1 2 3 4`. Review the optional fold times and any changed feature counts before choosing. Neither form changes Pruned.
 
 Only a matching `--apply` value saves the named choices. The ledger checks for competing attempts before saving. Neither paper opens as a whole. Existing workers with the updated code can take the named C33 calculations when the required Pruned searches finish. No new job is submitted. A plan with only folds 0–2 leaves predictions waiting for folds 3 and 4.
 

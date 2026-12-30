@@ -1,6 +1,6 @@
 # UCR Crop · checks before the initial sweep
 
-**29 December 2026 · training-only checks pending on ARC.** The Mac results below are from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
+**30 December 2026 · training-only checks pending on ARC.** The private fit below used the proposed first settings. The earlier examples come from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
 
 ## First per-series fits
 
@@ -9,6 +9,30 @@ Start with `ucr_crop` sequences. Use `archive_train_unique_sequence` to keep all
 Adelaide approved **10,800 seconds per initial fit**. Keep short interactive tests separate. Check each proposed key against its settings, inventory, device and worker files. Record the allocation, memory, ordered samples, checksums, elapsed seconds, readback and audit in the interactive checks. When every fit in a review uses the new split, the shared evidence reader needs only `Crop_TRAIN.txt`. The published test file must stay out of that review.
 
 **Current limits.** No new sequence fit has a recorded ARC pass for the training-only split here. No switch or fit was opened. Keep the converted task, any unsupported model and any comparison without a matching starting fit visible for separate checks. Reuse unchanged results. Do not open hybrid searches.
+
+## Closed ledger for the training-only check
+
+The [private proposal on Seagate](file:///Volumes/seagate/papers_ledger_20261216/crop_review_b54dd6f33d60/) contains **660 standalone fit specifications**, 22 view settings × 6 Full defaults × 5 example folds. All have a 10,800-second limit and specify CPU. If each fit reached the limit, the fitting allowances would total 1,980 hours. This excludes setup, checks and any retries. No run time has been estimated for the list. No fit has been released to the shared queue.
+
+This check used the diagnostic split, model and view seeds of 42, grouping identical sequences and standardising with each training fold’s mean and standard deviation. It does not settle any open choice. The five validation sets had 1,439, 1,424, 1,416, 1,452 and 1,469 samples. The 7,200 training samples each appeared in validation once. No sequence appeared in both training and validation within a fold.
+
+For the interactive check, the [review archive](file:///Volumes/seagate/papers_ledger_20261216/crop_review_b54dd6f33d60.tar.gz) accompanies the [isolated Crop code](../PAPER2_DATASETS/interactive.md#crop-training-only-package--29-december). I ran `verify.py` on the Mac against that exact archive. All 660 specifications and five ordered splits matched. The command checks the code and the four independently prepared files, creates a new closed run and compares the 660 keys, fit settings and ordered sample hashes with the Mac. It cannot start a fit. Use the [exact request list](file:///Volumes/seagate/papers_ledger_20261216/crop_review_b54dd6f33d60/checked/crop_requests.json) to reproduce the review. The private generator checks TS2Vec and the other learned views with `crop_embeddings.validate`, matching the worker.
+
+- Review archive SHA256 `4190a1cf33830a385fd61b69352a8d6fd076668a29d85e289bde61716aaf3e41`.
+- Isolated Crop `FILES.sha256` digest `47b61615c6bad2fc6b5c9c3e91482f7ad54aa2c989a66fbeff7f1c83556b661d`.
+- [Fit settings](file:///Volumes/seagate/papers_ledger_20261216/crop_review_b54dd6f33d60/checked/crop_settings.json) SHA256 `4901301c41d5e336f325a9725fbc6927456c4c976039efa2581c53bcd36ff7a0`.
+- [All requested fits](file:///Volumes/seagate/papers_ledger_20261216/crop_review_b54dd6f33d60/expected/expected_fits.jsonl) SHA256 `b54dd6f33d60fca0fe4092f9a9c762ae1c3f497f2bc66981b60026ceef8f95a4`.
+- First check proposed for `quant_386` on `raw`, fold 0. The ordinary fit is `fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7`. The private check gets a different key and must preserve the exact requested settings.
+
+**30 December · private Mac fit.** Using the isolated Crop code, QUANT with 200 trees on the raw sequence trained on 5,761 samples in fold 0. It classified 1,046 of 1,439 validation samples correctly (72.69%). The fit took 33.73 seconds. The worker finished in 38.25 seconds with a 16 GiB memory setting. The requested limit was 10,800 seconds and the diagnostic had a separate 100-second limit. The [saved fit report](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac29/fullQuant.09a68kox/review.json) passed readback and audit. The [log](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/cropFull280.log) records the separate diagnostic key and the unchanged closed run. Keep the score out of selection. ARC timing and memory remain unverified.
+
+**What remains outside the 660.** The 330 Full additions need starting views selected on validation. Keep the research list, converted vectors and source comparisons separate and visible. This check cannot establish their coverage. Preserve both the 120-second diagnostics and any existing matching fits.
+
+## Crop widths before choosing budgets
+
+One raw Crop sequence counts as one trajectory with 46 positions. The 22 settings for the closed example cover 15 named sequence views. **Eight names have only one or two trajectories each.** The settings are alternatives. Adding one setting per name gives a width of 829, of which 800 come from three learned views. The other twelve supply 29. The sums describe the proposed inputs before choosing views or checking compatibility. Even adding every alternative separately gives 1,161.
+
+For this list a request for 5,000 cannot produce 5,000 distinct trajectories. Once the views are chosen, check each training fold’s usable count. For a narrow set, compare whether requests for 2 and 5 could give distinct hybrids below 10. A request of 1 cannot combine two trajectories. Check whole views, model requirements and actual widths before proposing numbers. Gain and time at those budgets are unmeasured. Repeat the review for converted vectors separately. No budget changed.
 
 ## What the saved fits show
 

@@ -52,10 +52,11 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'nucleotide'], 'All 12 diagnostic CPU fits reached Step 4 review'),
             (['--intake', 'nucleotide'], 'The other 10 passed in 73.05 seconds'),
             (['--intake', 'RoBo6'], 'Step 4 review received'),
+            (['--intake', 'Crop'], '660 standalone sequence fits'),
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
-            (['--next', 'c33'], '5b0e2ec8e301:tests/slurm_scripts/papers_c33.sh | bash -s -- 5b0e2ec8e301'),
+            (['--next', 'c33'], '457ba0929349:tests/slurm_scripts/papers_c33.sh | bash -s -- 457ba0929349'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
                                 cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
@@ -76,7 +77,7 @@ def test_c33_preview_checks_the_command_and_run(tmp_path, monkeypatch):
         elif change == 'other-run':
             wrong = source.replace('run_2026_12_18_72fe9ec7', 'run_other')
         else:
-            wrong = source.replace('bash -s -- 5b0e2ec8e301', 'bash -s -- 000000000000')
+            wrong = source.replace('bash -s -- 457ba0929349', 'bash -s -- 000000000000')
         guide.write_text(wrong, encoding='utf-8')
         with pytest.raises(ValueError, match='Check the C33 preview'):
             master.c33_session()

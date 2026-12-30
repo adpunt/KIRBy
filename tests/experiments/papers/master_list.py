@@ -1029,7 +1029,7 @@ def c33_session():
     if page.count(f'\n## {heading}\n') != 1:
         raise ValueError('Check the C33 preview instructions')
     commands = re.findall(r'^```bash\n([^\n]+)\n```$', _section_text(page, heading), re.M)
-    revision = '5b0e2ec8e301'
+    revision = '457ba0929349'
     expected = ('cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && '
                 f'git --no-pager show {revision}:tests/slurm_scripts/papers_c33.sh | bash -s -- {revision} '
                 '/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7')

@@ -9,7 +9,7 @@ Failed searches               16 matched the antibody checks. No retry released.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
 First paper experiments       C04 passed privately on hERG Ki. Check its distances and the installed worker before release.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
-Initial sweeps                Crop, RoBo6, BEANS bats, DroneRF, RML22 and all six nucleotide tasks under review. No new sweep opened. Per-time-step defaults pending.
+Initial sweeps                Crop first. 660 proposed fits checked on the Mac, none released. Other per-series checks are under review. Per-time-step defaults pending.
 Next on ARC                   Keep the waiting jobs. QM9 dipole fold 1 restarted. Leave the active checkout unchanged.
 
 **You only need [the main ledger chat](codex://threads/01a27ea6-ed61-7941-8e52-e7602e6f134d) and [the ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed).** The main chat owns this list, checks how the work fits together and raises one scientific choice at a time. ARC progress covers the running jobs and saved results. The other [reviews](PAPERS_LEDGER_REVIEW/chats.md) are available as evidence. No need to reopen them or relay messages. Reports are dated. The list does not update itself.
@@ -505,6 +505,8 @@ The [17 December instruction](codex://threads/01a28030-3c9c-7dc3-a550-5303d17cd2
 ### New datasets
 
 **29 December · S only.** Adelaide wrote “only run the S ones as I'm waiting on T default models”. Only reviewed per-series tasks can proceed to an initial non-hybrid sweep. Per-time-step tasks wait for the default models even when the input is converted to a table. Existing vector searches continue. Check [5,000 features at Step 5](PAPER2_DATASETS/step5.md#would-testing-5000-features-help). Individual holds and checks still apply.
+
+**[Crop per-series fits](PAPERS_LEDGER_REVIEW/crop.md#closed-ledger-for-the-training-only-check).** The Mac checked all 660 proposed Full sequence fits against a closed ledger. All 7,200 training samples appeared in validation once. The ordinary fits have a three-hour limit each. They need the corresponding interactive checks before release. Report the 330 additions still waiting for starting fits separately.
 
 **[Interactive checks](PAPER2_DATASETS/interactive.md) before Step 4.** Only the interactive chat sends a task to the ledger after reviewing ARC results and any required HTC results for the exact work proposed. [DroneRF](PAPERS_LEDGER_REVIEW/inputs.md#dronerf-on-arc) reached Step 4 review on 29 December. The 14 CPU fits and two checks on saved results used diagnostic inputs and temporary registration. Only detection had both standalone and combined views tested. [RML22 and the six nucleotide tasks](PAPERS_LEDGER_REVIEW/inputs.md#rml22-and-promoter-tata-on-arc) added three and twelve diagnostic CPU fits respectively. The [Crop, RoBo6 and BEANS bats handoffs](PAPERS_LEDGER_REVIEW/inputs.md#crop-robo6-and-beans-bats-on-arc) also reached Step 4 review. Start with the Crop sequences. No new sweep has opened.
 

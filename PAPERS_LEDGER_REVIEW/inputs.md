@@ -10,6 +10,8 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **29 December · Crop sequences.** Use the [training-only check](crop.md) for the initial fits. The earlier ARC comparison included the published test samples. Its four sequence checks establish that the earlier worker could run those examples. They cannot supply validation scores or establish that the new split passed. The general workers on ARC had no eligible initial fits in the 18:52 UTC report.
 
+[Crop private ledger](crop.md#closed-ledger-for-the-training-only-check) · The Mac checked 660 proposed standalone Full fits on the 7,200 archive training samples. On 30 December a separate Mac check of the first proposed fit passed readback and audit in a private run. The list is closed. The 330 additions need starting fits. The new ARC checks, research comparisons and converted vectors remain separate.
+
 ### Crop, RoBo6 and BEANS bats on ARC
 
 **Step 4 handoffs received on 29 December.** [ARC job 14433229](../PAPER2_DATASETS/interactive.md#passed-on-server) used archive `45175fc7`. Review the named CPU fits only. Start with the Crop sequences. Startup memory for the workers is unverified. Later code, additional models and GPU fits still need their own checks. No task is released.

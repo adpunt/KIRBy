@@ -32,7 +32,7 @@ Comparing scores already saved by C33 adds no search fits. Checking the saved fe
 
 I recommend checking EGFR first. EGFR has all five Pruned folds verified, five C33 folds planned and no augmentation donors. In October the SVM won above 2,000 on three of five folds. The whole October comparison took 3 h 49 min. In December the SVM improved by 0.01125 Spearman from 1,000 to 2,000, at an extra 264 seconds across the five folds.
 
-The decisions still needed are which tasks to include, how to cover folds outside C33, and whether to test capped and uncapped hybrids at the larger budgets on tasks with donors. An exact 5,000 request is separate. Keep the existing Pruned searches and C33 intact.
+I recommend five-fold C33 for EGFR, LogD and hERG blocking. The [four extra comparisons](PAPERS_LEDGER_REVIEW/budgets.md#which-folds-can-supply-a-winner) cover folds 3 and 4 for LogD and hERG blocking. This would preserve every other task’s current plan. No task has been selected yet. Check capped and uncapped hybrids at larger budgets separately on tasks with donors. An exact 5,000 request is separate. Keep the existing Pruned searches and C33 intact.
 
 #### stopping · Which samples tell the final network when to stop?
 
