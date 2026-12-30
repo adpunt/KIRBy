@@ -23,11 +23,28 @@ Five groups supply the outer folds. After reserving one for the outer test, one 
 
 | Issue | Evidence | Fix | Mac check | ARC check | Production | Next |
 |---|---|---|---|---|---|---|
-| Group split | `1e8bd145` reproduced both exceptions | Use both groups intact | 20 splits on HIC and 20 on AC-SINS, 1,878 out-of-fold predictions on each task | Pending | No successful full search confirmed here | Match the saved samples, settings, views and log with `groups` |
+| Group split | `1e8bd145` reproduced both exceptions | Use both groups intact | 120 splits on six tasks, 87,472 out-of-fold predictions | Pending | No successful full search confirmed here | Match the saved samples, settings, views and log with `groups` |
 | Attempts | Each failed search has one automatic retry | [Check the latest failure](../tests/experiments/papers/augmentation_groups.py) before offering one further attempt | A private ledger kept the old scores and refused a second worker | Pending | No new attempt authorised by the check | Install when idle. Use only the printed retry command if needed |
 | Run name | The worker at `1e8bd145` printed the November default before reading `--run` | Respect the explicit path in the launch message | Both forms of `--run` and both defaults passed | Pending | Both logs identify the December run | Confirm the first launch after updating |
 
-**What the Mac checks establish.** The two small fold 0 searches on each task checked saving, reading and resuming both methods. Each used two registered views, paratope augmentation features, a budget of ten and one configuration. All four saved scores were reused with refitting disabled. These checks do not compare the methods for held-out prediction. No complete ARC search was repeated. The 113 grouped prediction, recovery and worker tests, 153 earlier search and failure tests and 92 installer and command tests passed in isolation.
+**Local split checks on 30 December.** All 120 checks passed. Each task had five outer folds with four inner folds each. Each fit predicted every training sample once using only the other group. The counts below include samples used in several fits.
+
+| Task | Starting view | Augmentation features checked | Out-of-fold predictions |
+|---|---|---|---:|
+| Ginkgo HIC | AAC | Paratope | 1,878 |
+| Ginkgo AC-SINS | AAC | Paratope | 1,878 |
+| Ginkgo colloidal stability | AbLang2 | Paratope | 1,878 |
+| Ginkgo titer | AbLang2 | Paratope | 1,850 |
+| FLAb Adams binding | BLOSUM | AAC | 39,988 |
+| FLAb Adams expression | BLOSUM | Unavailable locally | 40,000 |
+
+Each Ginkgo task had one repeated heavy and light sequence pair. Both copies stayed together in every outer fold. No sequence appeared in both training and test on any of the 20 Ginkgo outer folds.
+
+The local titer directory lacked a registered starting view. All 239 titer samples matched by sequence in each of the other three Ginkgo tasks. After matching sample order, the three AbLang2 files agreed exactly. The AAC and paratope values also matched the titer files. The check used only titer labels and splits. No files were replaced.
+
+The first check reached its time limit during Adams expression. A separate check finished all 20 Adams expression fits in 101.22 seconds. The predictions passed. The augmentation features still need checking on ARC. See `gx322a.log` through `gx322d.log` in the December check directory.
+
+**Saving and resuming.** The two small fold 0 searches on HIC and the two on AC-SINS checked saving, reading and resuming both methods. Each used two registered views, paratope augmentation features, a budget of ten and one configuration. All four saved scores were reused with refitting disabled. These checks do not compare the methods for held-out prediction. No complete ARC search was repeated. The 113 grouped prediction, recovery and worker tests, 153 earlier search and failure tests and 92 installer and command tests passed in isolation.
 
 The Mac logs are in [the December check directory](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/). See `ginkgo314a.log`, `gxinputs.log`, `gxclass.log`, `gxISO314Real.log`, `gxISO314B.log`, `gxISO314orig.log`, `gxISO314CLI.log` and `gxISO315B.log`. The two ARC logs are `logs/ginkgo_hic__search_pruned__search_f0__capped.log` and `logs/ginkgo_acsins__search_pruned__search_f0__capped.log` under `run_2026_12_18_72fe9ec7`.
 
