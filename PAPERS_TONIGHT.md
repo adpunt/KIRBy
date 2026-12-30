@@ -22,12 +22,12 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 ## Where to resume
 
-**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The first preview after the addition showed a gap of 248 medium jobs. Existing jobs read the plan again between calculations. The queue preview counts the extra jobs needed for work that can start. Submission requires the printed command. Recheck after a release, a failed submission or a change in the waiting jobs.
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The first preview after the addition showed a gap of 248 medium jobs. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 3f753af5d3c6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 **[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. Use a free session for the private C01 check.
@@ -38,7 +38,7 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 
 **The [saved results check](PAPERS_ARC_NEXT.md#check-added-features-on-herg-ki) passed.** Both [hERG Ki fits](PAPERS_LEDGER_REVIEW/searches.md#added-features-on-herg-ki) matched the original fold. Capped kept the ten original features. Uncapped added ten. [MoleculeACE](PAPERS_LEDGER_REVIEW/paper3.md#resuming-the-independent-moleculeace-comparison) passed on all 30 targets. The five training folds gave Matthews correlations from 0.934817 to 0.940739 against the supplied flags. These were private checks.
 
-**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/736ad34ed6dfee354c1a64ed0609b63c8cfd4488) supports a separate C01 check. The updated ARC reader passed 34 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
+**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/736ad34ed6dfee354c1a64ed0609b63c8cfd4488) supports a separate C01 check. The updated ARC reader passed 39 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
 
 **[All 16 antibody failures have an explanation](PAPERS_LEDGER_REVIEW/antibodies.md#checking-ang2-separately).** The check found constant predictions and alternatives with finite Spearman scores on Ang2 fold 4 and on all 15 earlier folds. No retry is open. After installation, match each report to its latest attempt before release. Verify all 16 searches after the retries.
 

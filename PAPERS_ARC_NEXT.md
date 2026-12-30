@@ -4,16 +4,16 @@
 
 ## Run without the chat
 
-**30 December · ARC login.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/3f753af5d3c6fd3cc7cf0f369c58de09ef29ef92/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
+**30 December · ARC login.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/d11a9e15850dce82b7b63cc5baa334a9a8b0c912/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 3f753af5d3c6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 Save the line under **To repeat this check**. The full file path works in other ARC sessions. If the file is missing, repeat the command above. The master list prints the same line with `--next`.
 
 1. **Keep all 505 Pruned searches.** ARC confirmed the 195 originals plus 155 capped and 155 uncapped searches on 30 December. The reader prints `searches` only for a plan that still needs the additional methods. Existing jobs read the plan again between calculations.
-2. **Cover ready work.** Run the printed `queue` command on ARC login after each change. A preview subtracts the waiting jobs with enough time and memory. To request the gap, run the line ending in `--preview-id` and its code once. For a changed request or partial submission, preview again. When everything is covered no submission is needed.
+2. **Cover ready work.** On ARC login the reader matches waiting jobs to ready calculations by time and memory. If all are covered, no submission is needed. When it finds a gap it previews the extra jobs. Run the printed line ending in `--preview-id` and its code once to submit. If the count changes, the request only partly succeeds or you are unsure what went through, use `queue` to check again.
 3. **Check C01 in a free ARC interactive session.** Use 8 CPUs and 64G. Run the printed `c01-check` command. A private copy can check every single view on CDR L3 while current workers continue. The check reads verified results again on a repeat. For a timeout, use the new line ending in the timeout ID.
 4. **Update the worker when available.** Repeat the saved reader command after the earlier workers finish. At zero active calculations, follow the interactive allocation and installation commands. Wait for a node before running `install`. The [installer](https://github.com/adpunt/KIRBy/blob/736ad34ed6dfee354c1a64ed0609b63c8cfd4488/tests/slurm_scripts/papers_install.py) checks active and unconfirmed work again, preserves the reviewed local edits and checks the saved Pruned folds.
 5. **Run `review` inside the allocation.** Each printed command changes only the work named. `retries` with the current ID permits one attempt on each of the 16 matching failures. `c04` opens the comparison with and without feature weighting after the hERG Ki inputs and distances match. `c01` opens [single views on 13 tasks](PAPERS_LEDGER_REVIEW/paper2.md#which-c01-tasks-can-start-before-the-dnn-choice) after the private CDR L3 check passes. The other 26 tasks wait for the DNN training choice.
