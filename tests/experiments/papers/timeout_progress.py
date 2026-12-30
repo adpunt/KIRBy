@@ -23,7 +23,8 @@ def pruned_counts(path, inputs, method):
     if not path.exists():
         return 'no pruned database yet'
     before = audit._search_stamp(path)
-    counts = Counter()
+    from kirby import _undefined_spearman, result_cache
+    counts, undefined = Counter(), Counter()
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA trusted_schema=OFF')
@@ -38,10 +39,23 @@ def pruned_counts(path, inputs, method):
             if full_budget.audit._scores(item, item['metric']) != inputs['inner_folds']:
                 raise ValueError(f'Changed number of training folds at {path}')
             counts[item['tier'], item['objective'], item['model']] += 1
+        for item, evidence in _undefined_spearman.read(db, inner_folds=inputs['inner_folds']):
+            if (item['rep_subset'] != 'all' or item['aug_strategy'] != method
+                    or any(item[k] != inputs[k] for k in ('labels_hash', 'groups_hash'))):
+                raise ValueError(f'Changed method, labels or groups for undefined Spearman at {path}')
+            undefined[evidence['phase']] += 1
+        if undefined:
+            fields = ','.join(result_cache.KEY_COLS)
+            if db.execute(f'SELECT 1 FROM results JOIN undefined_spearman USING ({fields}) LIMIT 1').fetchone():
+                raise ValueError(f'A configuration has both a score and undefined Spearman at {path}')
     if before != audit._search_stamp(path):
         raise ValueError(f'Database changed during the check at {path}')
     detail = ', '.join(f'{t} {o} {m} {n}' for (t, o, m), n in sorted(counts.items()))
-    return f'{sum(counts.values())} recorded scores' + (f' ({detail})' if detail else '')
+    result = f'{sum(counts.values())} recorded scores' + (f' ({detail})' if detail else '')
+    if undefined:
+        result += (f" | Undefined Spearman | {undefined['pruning']} during pruning | "
+                   f"{undefined['all']} after all inner folds | excluded from ranking")
+    return result
 
 
 def search_progress(db, inputs, method, *, general_only=False):
@@ -54,6 +68,15 @@ def search_progress(db, inputs, method, *, general_only=False):
     return ' | '.join([scores, *partial, 'The next job checks which pruning scores it can reuse.'])
 
 
+def _comparison_status(scores, total, undefined, *, comparison=False):
+    left = total - scores - undefined
+    if undefined:
+        return (f'{scores} recorded scores | {undefined} undefined Spearman excluded from ranking '
+                f'| {left} of {total} left')
+    description = 'comparison scores checked' if comparison else 'checked'
+    return f'{scores}/{total} {description}, {left} left'
+
+
 def comparison_counts(base, task, fold, source, reduction):
     """Only the matching reduced list can name the full and reduced comparison files."""
     for model, kind, grid in pretraining_searches._grids(source, reduction):
@@ -61,11 +84,11 @@ def comparison_counts(base, task, fold, source, reduction):
         full_check._plain(base, dest)
         db = full_budget._database(dest, task, 5, fold)
         if db.exists():
-            saved, total = full_budget._read(db, task, model, source, grid, partial=True)
+            scores, total, undefined = full_budget._read(db, task, model, source, grid, partial=True)
         else:
-            saved = 0
+            scores = undefined = 0
             total = sum(1 for _ in full_budget.saved_search._order(grid, source['widths'], model))
-        yield f'{model} {kind} {saved}/{total} checked, {total - saved} left'
+        yield f'{model} {kind} ' + _comparison_status(scores, total, undefined)
 
 
 def pretraining(root, settings, task, key):
@@ -86,7 +109,7 @@ def pretraining(root, settings, task, key):
     return ' | '.join([count, *comparison_counts(base, task, fold, source, reduction)])
 
 
-def sequences(root, task):
+def sequences(root, task, *, builds=None):
     from experiments.papers import check_antibody_views
     from kirby.representations.protein import _cached_papers_3di, _seq_hash
 
@@ -103,9 +126,42 @@ def sequences(root, task):
             digest = _seq_hash(sequence)
             if seen.setdefault(digest, sequence) != sequence:
                 raise ValueError(f'Different sequences share a ProstT5 key for {task}')
-    saved = sum(_cached_papers_3di(folder / f'checked_v2_{digest}.3di', sequence) is not None
-                for digest, sequence in seen.items())
+    verified = {digest for digest, sequence in seen.items()
+                if _cached_papers_3di(folder / f'checked_v2_{digest}.3di', sequence) is not None}
+    if builds is not None:
+        builds[task] = seen, verified
+    saved = len(verified)
     return f'ProstT5 {saved}/{len(seen)} unique sequences verified, {len(seen) - saved} left'
+
+
+def _shared_predictions(root, builds):
+    """A prediction can be reused only for the very same sequence in this run."""
+    from kirby.representations.protein import _cached_papers_3di
+
+    unique = {}
+    requested = 0
+    for seen, verified in builds.values():
+        requested += len(seen) - len(verified)
+        for digest, sequence in seen.items():
+            record = sequence, digest in verified
+            previous = unique.setdefault(digest, record)
+            if previous[0] != sequence:
+                raise ValueError('Different FLAb sequences share a ProstT5 key')
+            if previous != record:
+                raise ValueError('ProstT5 predictions changed during the check')
+    # A worker may save another prediction without changing the directory's
+    # reported time. Recheck just the files needed by these timed-out builds.
+    folder = root / 'cache' / 'prostt5_3di'
+    full_check._plain(root, folder)
+    for digest, (sequence, present) in unique.items():
+        path = folder / f'checked_v2_{digest}.3di'
+        if (_cached_papers_3di(path, sequence) is not None) != present:
+            return None
+    saved = sum(present for _, present in unique.values())
+    left = len(unique) - saved
+    return (f'ProstT5 across {len(builds)} timed-out FLAb builds | '
+            f'{saved}/{len(unique)} distinct sequences verified | {left} left | '
+            f'Repeated requests for missing predictions {requested - left}')
 
 
 def comparison_progress(root, settings, task, step, key):
@@ -122,15 +178,15 @@ def comparison_progress(root, settings, task, step, key):
         model, fold, source, _, grid, cache = reduced_check.request(current, task, key, verify_only=True)
     db = full_budget._database(cache, task, 5, fold)
     if db.exists():
-        saved, total = full_budget._read(db, task, model, source, grid, partial=True)
+        scores, total, undefined = full_budget._read(db, task, model, source, grid, partial=True)
     else:
-        saved = 0
+        scores = undefined = 0
         total = len(full_budget._methods(source, task)) * sum(
             1 for _ in full_budget.saved_search._order(grid, source['widths'], model))
-    return f'{saved}/{total} comparison scores checked, {total - saved} left'
+    return _comparison_status(scores, total, undefined, comparison=True)
 
 
-def saved_work(root, settings, task, step, key):
+def saved_work(root, settings, task, step, key, *, builds=None):
     if step == 'paper3' and key == 'opig_moleculeace_cliff_check':
         from experiments.papers import moleculeace_check
         if task == moleculeace_check.NAME:
@@ -144,7 +200,7 @@ def saved_work(root, settings, task, step, key):
         found = [name for name in names if representation_cache.view_present(folder, name)]
         count = f'{len(found)}/{len(names)} view files present'
         if task.startswith('flab_') and any(k in names and k not in found for k in ('saprot', 'saprot_cdr')):
-            count += ' | ' + sequences(root, task)
+            count += ' | ' + sequences(root, task, builds=builds)
         return count
     if step == plan.PRETRAINING_COMPARISON:
         return pretraining(root, settings, task, key)
@@ -172,6 +228,8 @@ def report(root):
             or Path(settings['cache_dir']) != root / 'cache' or (root / 'cache').is_symlink()):
         raise ValueError('Use the Papers run with its private cache')
     count = issues = 0
+    builds, attempts = {}, {}
+    incomplete = False
     for _, step, task, key, unit, status, *_ in job_status._checked_claims(current.state):
         if status == 'unconfirmed':
             print(f'Check | {task} {step} {key} | Slurm did not confirm this job. No files checked.')
@@ -183,7 +241,12 @@ def report(root):
         title = f'{job} | {task} {step} {key}'
         label = 'Saved'
         try:
-            note = saved_work(root, settings, task, step, key)
+            if step == 'reps' and task.startswith('flab_'):
+                note = saved_work(root, settings, task, step, key, builds=builds)
+                if task in builds:
+                    attempts[task] = key, unit
+            else:
+                note = saved_work(root, settings, task, step, key)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, RecursionError) as exc:
             label, note = 'Check', str(exc)
         # A new job may have resumed work before the read was finished.
@@ -193,6 +256,22 @@ def report(root):
             label, note = 'Changed', 'attempt or settings changed during check, read the new status'
         print(f'{label} | {title} | {note}', flush=True)
         issues += int(label == 'Check')
+        if step == 'reps' and task.startswith('flab_') and label != 'Saved':
+            incomplete = True
+    if len(builds) > 1 and not incomplete:
+        # Do not add up overlapping predictions, or combine different attempts.
+        try:
+            combined = _shared_predictions(root, builds)
+            current.load()
+            if (combined is None or current.settings() != settings or any(
+                        current.stage_of(current.row(task), 'reps')['units'][key] != unit
+                        for task, (key, unit) in attempts.items())):
+                print('Changed | FLAb | Cannot combine all builds. Check the individual reports.')
+            else:
+                print('Saved | ' + combined)
+        except (KeyError, ValueError, OSError) as exc:
+            print(f'Check | FLAb | {exc}')
+            issues += 1
     print(f'{count} confirmed timeouts in the saved running entries. No attempts changed or jobs submitted.')
     return int(issues != 0)
 

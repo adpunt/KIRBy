@@ -17,9 +17,11 @@ def _read(cluster, ids, *, accounting=False):
     """A failed query is different from a successful query with no records."""
     if not ids:
         return {}
+    # Match SLURM_JOB_ID and JobIDRaw. For array workers %i would be
+    # the parent and index, e.g. 700_3, instead of the allocation ID.
     args = ['sacct', '-X', '-n', '-P', '--duplicates',
             '--format=JobIDRaw,State%32,Partition,Start,End'] if accounting else [
-                'squeue', '-h', '--states=all', '-o', '%i|%T|%P|%S']
+                'squeue', '-h', '--states=all', '-o', '%A|%T|%P|%S']
     args += [f'--clusters={cluster}', '--jobs=' + ','.join(sorted(ids)),
              '--user=' + getpass.getuser()]
     try:

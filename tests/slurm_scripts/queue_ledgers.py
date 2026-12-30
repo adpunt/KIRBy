@@ -6,6 +6,7 @@
     python3 tests/slurm_scripts/queue_ledgers.py submit 20     20 jobs
     python3 tests/slurm_scripts/queue_ledgers.py submit 20 --papers-only --dry-run
     python3 tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run FOLDER --time 2-00:00:00 --dry-run
+    python3 tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run FOLDER --time WALL --ahead N --longer WALL --dry-run
     python3 tests/slurm_scripts/queue_ledgers.py smoke --run FOLDER --dataset caco2 --step reps --unit reps --timeout 600
     python3 tests/slurm_scripts/queue_ledgers.py check --interactive --cpus 8 --mem 64G --time 04:00:00
     python3 tests/slurm_scripts/queue_ledgers.py submit 60 --long   check long walls first
@@ -246,7 +247,7 @@ def my_jobs(*, strict=False):
     jobs = []
     for cluster in CLUSTERS:
         rc, text = run(['squeue', f'--clusters={cluster}', '-u', os.environ.get('USER', ''),
-                        '-h', '-o', '%i|%j|%t|%r|%m|%E|%P|%a|%L|%S'],
+                        '-h', '-o', '%i|%j|%t|%r|%m|%E|%P|%a|%L|%S|%A'],
                        env=dict(os.environ, SLURM_TIME_FORMAT='standard'))
         if rc:
             sys.exit(f'Could not check jobs on {cluster}. squeue returned {text[:200]}')
@@ -254,17 +255,21 @@ def my_jobs(*, strict=False):
             if not line.strip() or line.strip() == f'CLUSTER: {cluster}':
                 continue
             parts = [value.strip() for value in line.split('|')]
-            if strict and (len(parts) not in (7, 8, 10) or not all(parts[:3])):
+            if strict and (len(parts) not in (7, 8, 10, 11) or not all(parts[:3])):
                 raise ValueError(f'Incomplete job listing on {cluster}. {line[:200]}')
-            if len(parts) not in (7, 8, 10):
+            if len(parts) not in (7, 8, 10, 11):
                 continue
             jid, name, state, reason, mem, dep, partition = parts[:7]
             account = parts[7] if len(parts) >= 8 and parts[7] else 'unknown'
             jobs.append({'cluster': cluster, 'id': jid, 'name': name, 'state': state,
                          'reason': reason, 'mem_mb': mem_mb(mem), 'dep': dep,
                          'partition': partition, 'account': account,
-                         'left': parts[8] if len(parts) == 10 else None,
-                         'start': parts[9] if len(parts) == 10 else None})
+                         'left': parts[8] if len(parts) >= 10 else None,
+                         'start': parts[9] if len(parts) >= 10 else None})
+            # Keep the displayed ID (%i) for Slurm control commands and
+            # pending groups. A single array element claims work with %A.
+            if len(parts) == 11 and re.fullmatch(r'[0-9]+_[0-9]+', jid) and parts[10].isdigit():
+                jobs[-1]['allocation_id'] = parts[10]
     return jobs
 
 
@@ -393,7 +398,7 @@ def cmd_check(a):
         print(' '.join(['srun', *args, '--pty', '/bin/bash']))
 
 
-def papers_available(root, *, view_snapshot=False, large=False):
+def papers_available(root, *, view_snapshot=False, large=False, review_wall=None, review=None):
     """Check the plan and holds without claiming work. Confirm timeouts through Slurm."""
     tests = REPO / 'tests'
     if not (tests / 'experiments/papers/audit.py').is_file():
@@ -463,21 +468,32 @@ def papers_available(root, *, view_snapshot=False, large=False):
         current.confirm_timeouts()
     from experiments.papers import worker_queue
     ready, retries = [], 0
-    for row, step, key in papers_candidates(current, settings):
-        if worker_queue.large_unit(row) != large:
-            continue
-        ready.append(current.required_wall(row, step['name'], key))
+    candidates = [item for item in papers_candidates(current, settings)
+                  if worker_queue.large_unit(item[0]) == large]
+    worker_queue.report_retry_times(candidates)
+    for row, step, key in candidates:
+        required = current.required_wall(row, step['name'], key)
+        ready.append(required)
+        if review_wall and required >= worker_queue.usable_seconds(review_wall):
+            print(f"Longer time needed | {row['dataset']} {step['name']} {key} | "
+                  f"more than {required + worker_queue.SETUP_SECONDS:g} seconds including setup")
         work = step['units'][key]
         if id(work) in timeouts:
             retries += 1
+            if review_wall is not None:
+                continue
             task, seconds = timeouts[id(work)]
             print(f"{task} | {step['name']} | {key} | {seconds:g} seconds from unit start to timeout "
                   f"on {work['job']} | attempt {work['attempts']} | log {work.get('log') or 'unknown'}")
     if current.settings() != settings:
         raise ValueError('Papers settings changed during the check')
-    if retries:
+    if retries and review_wall is None:
         print(f'Slurm confirmed timeouts for {retries} eligible retries. Attempt counts are unchanged.')
         print('Check saved progress before retrying. Elapsed time does not measure the work left.')
+    if review_wall and retries:
+        print(f'Included in ready work | {retries} confirmed timeout retries | attempts unchanged')
+    if review is not None:
+        review.update(work=worker_queue.advance_work(current, candidates, ready), settings=settings)
     return ready, running - retries
 
 
@@ -548,13 +564,26 @@ def cmd_status(a):
         candidates = list(papers_candidates(current, settings, jobs, build_holds))
         if current.settings() != settings:
             raise ValueError('Settings changed during the check. Repeat the status command.')
-        worker_queue.report(current, jobs, candidates)
-        worker_queue.pending_rebuilds(current, candidates, build_holds)
-        active = worker_queue.claims_report(checked, candidates)
-        job_status.retry_history(current.state, checked, details=a.details)
+        brief = getattr(a, 'summary', False)
+        coverage = {} if a.track else None
+        if brief:
+            active = worker_queue.summary(current, jobs, checked, candidates, coverage=coverage)
+        else:
+            worker_queue.report(current, jobs, candidates, coverage=coverage)
+            worker_queue.pending_rebuilds(current, candidates, build_holds)
+            active = worker_queue.claims_report(checked, candidates)
+            job_status.retry_history(current.state, checked, details=a.details)
+        if coverage is not None:
+            coverage['active'] = len(active)
         from experiments.papers import job_progress
         job_progress.report(current.root, current.state, jobs, record=a.track, details=a.details,
-                            active_ids=active)
+                            active_ids=active, brief=brief, coverage=coverage)
+        if brief:
+            initial = current.state
+            if current.load() != initial:
+                print('Work changed during this report. The counts describe the initial snapshot.')
+            if current.settings() != settings:
+                raise ValueError('Settings changed during the check. Repeat the status command.')
         print_closed(a.run)
     except (OSError, ImportError, KeyError, ValueError, TypeError, AttributeError) as exc:
         sys.exit(f'Cannot check Papers jobs for {a.run}. {exc}')
@@ -569,17 +598,22 @@ def _papers_root(selected):
     return (REPO / pointer).resolve()
 
 
-def papers_run(n, selected=None, *, mem=MEM):
+def papers_run(n, selected=None, *, mem=MEM, review_wall=None, review=None):
     """Check eligibility before probing partitions. Workers recheck at claim time."""
     try:
         root = _papers_root(selected)
-        requirements, running = papers_available(root, large=mem != MEM)
+        extra = {} if review_wall is None else {'review_wall': review_wall}
+        if review is not None:
+            extra['review'] = review
+        requirements, running = papers_available(root, large=mem != MEM, **extra)
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
         sys.exit(f'Cannot check {selected or "CURRENT_PAPERS"}. {exc}. Nothing submitted.')
     if n is not None and running:
         print(f'Excluded {running} units marked running. Use ledger.py audit --jobs to '
               'distinguish active jobs from stale claims.')
     count = len(requirements)
+    if not count and review_wall is not None:
+        return root, []
     if not count and n == 'ready':
         print(f'No eligible Papers work for {mem} jobs. Nothing submitted.')
         return root, []
@@ -710,6 +744,53 @@ def _smoke_requirements(smoke, timeout):
         sys.exit(f'Cannot verify Paper 3 smoke run. {exc}. Nothing submitted.')
 
 
+def _ahead_batches(a, papers, workers, requirements, jobs, review):
+    from experiments.papers import worker_queue
+
+    requested = wall_seconds(a.time)
+    longer = wall_seconds(a.longer) if a.longer else None
+    worker_queue.pending_review(papers, jobs, requirements, workers, requested, a.ahead)
+    regular, long, extra, existing = worker_queue.ahead_plan(
+        requirements, workers, requested, a.ahead, longer)
+    print(f'{len(workers)} waiting ARC jobs | {len(requirements)} ready calculations | '
+          f'{regular + long} uncovered | longer jobs needed {long} | '
+          f'{requirements.count(0)} without matching times')
+    print(f'Advance jobs of at least {a.time} | {a.ahead} requested | '
+          f'{existing} already waiting beyond ready work | {extra} to add')
+    if extra:
+        print('Advance jobs can start before the next work opens and leave without a calculation.')
+    if not (regular or long or extra):
+        print('Nothing to submit. No jobs held or released.')
+        return
+    inventory = worker_queue.advance_inventory(papers, jobs, workers, requirements, review)
+    # Check both time limits before sending any job. Put long requests first
+    # so a partial submission prioritises the work that cannot run elsewhere.
+    batches = []
+    for wall, n in ((a.longer, long), (a.time, regular + extra)):
+        if not n:
+            continue
+        options = [o for o in probe(wall=wall, clusters=('arc',))
+                   if o['cluster'] == 'arc' and o['wall'] == wall]
+        selected = choose(options)
+        if 'arc' not in selected:
+            sys.exit(f'No verified ARC start time for {wall}. Nothing submitted.')
+        batches.append((selected['arc'], n))
+    # A worker may start while Slurm estimates the next starts. Bind the
+    # request to all the same jobs, attempts, timings, settings and sizes.
+    sizes = [(o['cluster'], o['partition'], o['wall'], n) for o, n in batches]
+    proposal = [str(papers), CPUS, MEM, a.ahead, a.time, a.longer, inventory, sizes]
+    preview = hashlib.sha256(json.dumps(proposal, sort_keys=True).encode()).hexdigest()[:16]
+    if a.preview_id and a.preview_id != preview:
+        sys.exit('The advance request changed. Preview it again. Nothing submitted.')
+    from copy import copy
+    request = copy(a)
+    request.checked_request = preview
+    request.inventory = inventory
+    request.n = regular + long + extra
+    request.ready = True
+    return _send_batches(request, papers, requirements, workers, batches)
+
+
 def cmd_submit(a):
     if getattr(a, 'step', None) == 'reps':
         if __package__:
@@ -739,6 +820,13 @@ def cmd_submit(a):
         with lock as acquired:
             if not acquired:
                 sys.exit('Another batch is being submitted for this run. Nothing submitted.')
+            if getattr(a, 'ahead', None) is not None:
+                review = {}
+                papers, requirements = papers_run(a.n, papers, review_wall=wall_seconds(a.time),
+                                                  review=review)
+                jobs = my_jobs(strict=True)
+                workers = worker_queue.pending(papers, jobs)
+                return _ahead_batches(a, papers, workers, requirements, jobs, review)
             if not smoke:
                 papers, requirements = (papers_run(a.n, papers, mem=mem) if large
                                         else papers_run(a.n, papers))
@@ -773,7 +861,6 @@ def cmd_submit(a):
 
 
 def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
-    smoke = getattr(a, 'paper3_smoke', None)
     mem = getattr(a, 'mem', MEM)
     resources = {'mem': mem} if mem != MEM else {}
     if a.long:
@@ -792,12 +879,24 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
     chosen = choose(options)
     if not chosen:
         sys.exit('No verified ARC start time. Nothing submitted.')
-    log_dir = REPO / 'logs/ledger_workers'
     if papers:
         # Explicit requests for future jobs still use the longest known
         # requirement, even if waiting jobs cover all long units.
         requested = requirements + [longest] * max(0, a.n - len(requirements))
         batches = papers_batches(a.n, requested, options, chosen)
+    else:
+        batches = [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n]
+    return _send_batches(a, papers, requirements, workers, batches)
+
+
+def _send_batches(a, papers, requirements, workers, batches):
+    smoke = getattr(a, 'paper3_smoke', None)
+    mem = getattr(a, 'mem', MEM)
+    resources = {'mem': mem} if mem != MEM else {}
+    log_dir = REPO / 'logs/ledger_workers'
+    ahead = getattr(a, 'ahead', None)
+    if papers:
+        from experiments.papers import worker_queue
         # Match ledgers_worker.sh's clean environment, including the worker's run in its log.
         env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_'))}
         env.update(KIRBY_REPO=str(REPO), KIRBY_PAPERS_RUN=str(papers))
@@ -815,14 +914,29 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
                     sys.exit(f'Cannot verify delayed starts on {cluster}. Nothing submitted. {said}')
         # A worker can take the last fold while Slurm estimates the starts,
         # even when the waiting list stays unchanged. Recheck the same run.
+        review = {}
+        check = {'review_wall': 0, 'review': review} if ahead is not None else resources
         latest = (_smoke_requirements(papers, a.timeout) if smoke
-                  else papers_run(None, papers, **resources)[1])
-        if worker_queue.pending(papers, my_jobs(strict=True), large=mem != MEM) != workers:
+                  else papers_run(None, papers, **check)[1])
+        jobs = my_jobs(strict=True)
+        waiting = worker_queue.pending(papers, jobs, large=mem != MEM)
+        if ahead is not None:
+            same = worker_queue.advance_inventory(papers, jobs, waiting, latest, review) == a.inventory
+        if waiting != workers and (ahead is None or not same):
             sys.exit('Waiting workers changed during the start checks. Check the queue again. Nothing submitted.')
         walls = [wall_seconds(o['wall']) for o, n in batches for _ in range(n)]
-        requirements = worker_queue.recheck(requirements, latest, workers, walls)
-    else:
-        batches = [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n]
+        if ahead is None:
+            requirements = worker_queue.recheck(requirements, latest, workers, walls)
+        else:
+            wall = wall_seconds(a.time)
+            longer = wall_seconds(a.longer) if a.longer else None
+            regular, long, extra, _ = worker_queue.ahead_plan(latest, waiting, wall, ahead, longer)
+            confirmed_walls = [wall] * (regular + extra) + [longer] * long
+            if not same or sorted(walls) != confirmed_walls:
+                sys.exit('Ready work changed during the start checks. Nothing submitted.')
+            if waiting != workers:
+                print(f'Rechecked after confirmed starts | {len(waiting)} waiting ARC jobs | '
+                      f'{len(latest)} ready calculations | same request')
     if not a.dry_run:
         log_dir.mkdir(parents=True, exist_ok=True)
     stagger = 0
@@ -832,15 +946,18 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
         cluster = o['cluster']
         if papers and n:
             limit = wall_seconds(o['wall'])
+        if papers and n and ahead is None:
             usable = worker_queue.usable_seconds(limit)
             fits = sum(seconds < usable for seconds in requirements)
             print(f"{cluster} wall {o['wall']} fits {fits} eligible units, "
                   f"including {requirements.count(0)} without matching timings. "
                   f"Allow {worker_queue.SETUP_SECONDS} seconds for setup and verification.")
-        print(f"{n} jobs on {cluster} {o['partition']}, {o['wall']}, {CPUS} CPUs, {mem}, "
+        noun = 'job' if n == 1 and ahead is not None else 'jobs'
+        print(f"{n} {noun} on {cluster} {o['partition']}, {o['wall']}, {CPUS} CPUs, {mem}, "
               f"estimated start {o['start']}")
         if a.dry_run and getattr(a, 'ready', False):
-            print('Preview only. Each job asks the ledger for work when it starts.')
+            if ahead is None:
+                print('Preview only. Each job asks the ledger for work when it starts.')
             continue
         for _ in range(n):
             cmd = (['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'], **resources)
@@ -866,6 +983,8 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
             failures += int(rc != 0)
             confirmed += int(rc == 0)
             print(f'submitted {said}' if rc == 0 else f"FAILED: {' '.join(cmd)}\n  {said}", flush=True)
+    if a.dry_run and ahead is not None:
+        print(f'Preview only | {a.n} additional ARC jobs | --preview-id {a.checked_request}')
     print_closed(papers)
     if failures:
         sys.exit(f'Slurm rejected {failures} of {a.n} submissions.')
@@ -907,8 +1026,10 @@ def mean(values):
     return sum(values) / len(values) if values else None
 
 
-def done_seconds(rows, names=None):
-    """Return measured seconds for successful units on the requested datasets."""
+def done_seconds(rows, names=None, *, first_attempts=False):
+    """Use the last successful attempt for history, first successes for fresh work."""
+    if first_attempts:
+        from experiments.papers.worker_queue import repeated
     out = {}
     for name, row in rows.items():
         if names is not None and name not in names:
@@ -919,6 +1040,8 @@ def done_seconds(rows, names=None):
             for key, u in stage['units'].items():
                 if (stage['name'] == 'paper3' and key.split('__')[0] in ('n43', 'n44', 'n45', 'n46', 'n47')
                         and not u.get('verified_fold0')):
+                    continue
+                if first_attempts and repeated(u):
                     continue
                 seconds = u.get('seconds')
                 if (u['status'] == 'ok' and type(seconds) in (float, int)
@@ -936,22 +1059,31 @@ def comparison_times(own):
     return times
 
 
-def estimate_steps(rows, old_rows):
-    """One entry per step of a ledger: units left and the hours they should take.
+def estimate_steps(rows, old_rows, *, papers=False):
+    """Estimate pending work from the mean of comparable successful attempts.
 
-    Each unit left takes, in this order: the mean of this step on this dataset in this
-    run; the same unit on the same dataset in the old run; the mean of this step on all
-    datasets in this run; the mean of the same unit on the old run's datasets. A unit with
-    none of these is counted as having no time. old_rows is read only for datasets in rows.
-    Papers searches use the same task and search from this run. Each comparison
-    requires the same model. search_full is history.
+    Papers requires the same task and calculation in this run. Keep original,
+    capped and uncapped searches separate. Other ledgers retain their earlier
+    fallback to the same calculation in the old run or a mean across tasks.
     """
-    own = done_seconds(rows)
+    def match_folds(step):
+        return papers or step in ('search_fast', 'search_pruned', 'search_reps_excluded', 'pretraining_searches')
+
+    def timing_key(name, step, key):
+        if step not in COMPARISON_UNITS and match_folds(step):
+            from experiments.papers.worker_queue import timing_group
+
+            return name, step, timing_group(step, key)
+        return name, step
+
+    if str(REPO / 'tests') not in sys.path:
+        sys.path.insert(0, str(REPO / 'tests'))
+    own = done_seconds(rows, first_attempts=papers)
     comparisons = comparison_times(own)
-    old = done_seconds(old_rows, set(rows))
+    old = {} if papers else done_seconds(old_rows, set(rows))
     local, by_step = {}, {}
-    for (name, step, _), secs in own.items():
-        local.setdefault((name, step), []).append(secs)
+    for (name, step, key), secs in own.items():
+        local.setdefault(timing_key(name, step, key), []).append(secs)
         by_step.setdefault(step, []).append(secs)
     step_means = {k: mean(v) for k, v in by_step.items()}
     old_by_key, old_same = {}, {}
@@ -966,23 +1098,29 @@ def estimate_steps(rows, old_rows):
             if stage['name'] == 'search_full':
                 continue
             st = steps.setdefault(stage['name'], {'left': 0, 'seconds': 0.0, 'no_time': 0, 'longest': 0.0})
-            here = mean(local.get((name, stage['name'])))
             anywhere = step_means.get(stage['name'])
             for key, u in stage['units'].items():
                 if u['status'] != 'pending':
                     continue
                 st['left'] += 1
+                if papers and (u.get('attempts') or u.get('previous_failures')):
+                    # A restart may use anything from none to all of its saved scores.
+                    st['no_time'] += 1
+                    continue
                 if stage['name'] in COMPARISON_UNITS:
                     match = COMPARISON_UNITS[stage['name']].fullmatch(key)
                     folds = comparisons.get((stage['name'], name, match[1]), {}) if match else {}
                     secs = mean(folds.values())
                     longest = max(folds.values(), default=0)
-                elif stage['name'] in ('search_fast', 'search_pruned', 'search_reps_excluded'):
-                    secs = here
-                    longest = max(local.get((name, stage['name']), []), default=0)
                 else:
-                    secs = here or old_same.get((name, key)) or anywhere or mean(old_by_key.get(key, []))
-                    longest = secs
+                    group = timing_key(name, stage['name'], key)
+                    samples = local.get(group, ())
+                    secs = mean(samples)
+                    if not match_folds(stage['name']):
+                        secs = secs or old_same.get((name, key)) or anywhere or mean(old_by_key.get(key, []))
+                        longest = secs
+                    else:
+                        longest = max(samples, default=0)
                 if secs is None:
                     st['no_time'] += 1
                     continue
@@ -1017,7 +1155,7 @@ def cmd_estimate(a):
     if a.run is None:
         old = load_rows('CURRENT_RUN')
         sources = [('screening', 'CURRENT_SCREEN'), ('papers', 'CURRENT_PAPERS')]
-        print('Times use successful units from this run or the earlier run with its own settings.')
+        print('Screening times can also use the earlier run with its own settings.')
     else:
         try:
             saved = json.loads((a.run / 'ledger.json').read_text())
@@ -1028,16 +1166,21 @@ def cmd_estimate(a):
         old = {}
         sources = [('papers', None)]
         print(f'Estimated hours use only successful units from {a.run}')
+    print('Papers times require the same task and calculation in this run. Original, capped and uncapped '
+          'searches are timed separately.')
     print('full_check and reduced_check each use measured folds of the same prediction task and model in this run only.')
-    print('Only pending units contribute hours. Failed units may still have attempts left.')
-    print('Open steps can still have holds on individual units. Folds 1 to 4 require the fold 0 check.')
+    print('Papers hours use successful first attempts for fresh work. Retry durations remain in the history.')
+    print('Only pending calculations contribute hours. Failed calculations may still have attempts left.')
+    print('Open steps can still have holds on individual calculations. Later noise folds need the fold 0 check.')
     if settings and (settings.get('early_experiments') or 'c33_before_prediction' in settings):
         print_closed(settings=settings)
         print('Partly open totals include all pending calculations in those steps.')
-    print('Job counts assume each unit fits the wall and omit units without times.\n')
+    print('Use status --summary to match waiting jobs to ready calculations, including confirmed retries.\n')
     print(f"{'ledger':10s}{'step':24s}{'settings':18s}{'pending':>8s}{'running':>8s}"
           f"{'failed':>8s}{'skipped':>8s}{'held':>7s}{'no time':>9s}{'hours':>10s}{'longest h':>11s}")
     totals = {}
+    pending = Counter()
+    measured = Counter()
     history = Counter()
     timings = {}
     for label, pointer in sources:
@@ -1053,7 +1196,7 @@ def cmd_estimate(a):
             history = counts.get('search_full', Counter())
             if counts.keys() & COMPARISON_UNITS.keys():
                 timings = comparison_times(done_seconds(rows))
-        for name, st in estimate_steps(rows, old).items():
+        for name, st in estimate_steps(rows, old, papers=label == 'papers').items():
             count = counts[name]
             if sum(count.values()) == count['ok']:
                 continue
@@ -1064,17 +1207,24 @@ def cmd_estimate(a):
             print(f"{label:10s}{name:24s}{group:18s}{st['left']:8d}{count['running']:8d}"
                   f"{count['failed']:8d}{count['skipped']:8d}{count['held']:7d}{st['no_time']:9d}"
                   f"{duration}")
-            if timed and group != 'historical search':
-                totals[group] = totals.get(group, 0) + hours
+            if group != 'historical search' and st['left']:
+                pending[group] += st['left']
+                measured[group] += st['left'] - st['no_time']
+                if timed:
+                    totals[group] = totals.get(group, 0) + hours
     if history:
         print('Historical search_full units excluded from estimates. ' +
               ', '.join(f'{n} {status}' for status, n in sorted(history.items())))
     for (step, name, model), folds in sorted(timings.items()):
         values = ', '.join(f'fold {i} took {seconds:g} seconds' for i, seconds in sorted(folds.items()))
         print(f'{step} {name} {model}  {values}')
-    for group, hours in totals.items():
-        print(f"{group} steps have {hours:.1f} estimated hours, equivalent to "
-              f"{math.ceil(hours / 12)} jobs at 12 hours or {math.ceil(hours / 48)} jobs at 48 hours.")
+    for group, count in pending.items():
+        if not measured[group]:
+            print(f'{group} steps have {count:,} pending calculations without matching times.')
+            continue
+        print(f"{group} steps have {totals[group]:.1f} estimated hours for "
+              f"{measured[group]:,} of {count:,} pending calculations. "
+              f"{count - measured[group]:,} without matching times.")
 
 
 def step(a, cmd, job):
@@ -1102,9 +1252,12 @@ def main(argv=None):
     check.set_defaults(fn=cmd_check)
     status = sub.add_parser('status', help='count current Papers units and jobs without probing starts')
     status.add_argument('--run', required=True, type=named_run)
-    status.add_argument('--track', action='store_true', help='save current counts under logs/progress')
-    status.add_argument('--details', action='store_true',
-                        help='show active jobs, time left and the saved details of earlier attempts')
+    style = status.add_mutually_exclusive_group()
+    style.add_argument('--summary', action='store_true',
+                       help='show the saved plan, ready work and how far the waiting jobs will go')
+    status.add_argument('--track', action='store_true', help='save progress and queue counts under logs/progress and compare with the last check')
+    style.add_argument('--details', action='store_true',
+                       help='show active jobs, time left and the saved details of earlier attempts')
     status.set_defaults(fn=cmd_status)
     smoke = sub.add_parser('smoke', help='check one isolated Papers worker unit on a batch partition')
     smoke.add_argument('--run', required=True, type=Path, help='existing worker-smoke run')
@@ -1125,6 +1278,9 @@ def main(argv=None):
     p.add_argument('n', type=lambda value: value if value == 'ready' else int(value),
                    help='number of jobs, or ready for the work beyond waiting ARC jobs')
     p.add_argument('--long', action='store_true', help='compare starts at 47:59:00 on medium and long')
+    p.add_argument('--ahead', type=int, help='with submit ready, target this many additional waiting ARC jobs '
+                   'of at least --time after covering the current work. Use --dry-run to check for surplus jobs.')
+    p.add_argument('--longer', help='with --ahead, request this longer time only for uncovered work needing it')
     p.add_argument('--dry-run', action='store_true')
     scope = p.add_mutually_exclusive_group()
     scope.add_argument('--paper3-smoke', type=Path)
@@ -1132,7 +1288,7 @@ def main(argv=None):
                        help='run only the selected Papers ledger, without screening')
     p.add_argument('--run', type=named_run, help='select a Papers run without changing CURRENT_PAPERS')
     p.add_argument('--step', choices=['reps'], help='first view builds only, one prediction task per job')
-    p.add_argument('--preview-id', help='submit only the first builds and job requests in this preview')
+    p.add_argument('--preview-id', help='check the first builds or the advance request against this preview')
     p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU per eligible first view build')
     p.add_argument('--cluster', choices=CLUSTERS, help='measured cluster for the first view builds')
     p.add_argument('--mem', default=MEM, help='64G for regular work. Supply a larger size for work needing more memory.')
@@ -1147,8 +1303,8 @@ def main(argv=None):
     if a.cmd == 'submit' and a.run is not None and not a.papers_only:
         ap.error('--run requires --papers-only')
     if a.cmd == 'submit' and a.preview_id is not None and (
-            a.step != 'reps' or not re.fullmatch('[a-f0-9]{16}', a.preview_id)):
-        ap.error('Use --preview-id with --step reps and the exact ID from the preview')
+            (a.step != 'reps' and a.ahead is None) or not re.fullmatch('[a-f0-9]{16}', a.preview_id)):
+        ap.error('Use --preview-id with --step reps or --ahead and the exact ID from the preview')
     if a.cmd == 'smoke' and a.gpu and a.step != 'reps':
         ap.error('GPU checks are for first view builds. Use --step reps')
     if a.cmd == 'submit' and (a.gpu or a.step is not None or a.cluster is not None):
@@ -1166,6 +1322,20 @@ def main(argv=None):
                 raise ValueError
         except ValueError:
             ap.error('Give a positive wall with --time [days-]HH:MM:SS')
+    if a.cmd == 'submit' and (a.ahead is not None or a.longer is not None):
+        if (a.n != 'ready' or a.ahead is None or a.ahead < 0 or a.mem != MEM
+                or not a.time or a.step or a.gpu or a.paper3_smoke or not a.papers_only or not a.run):
+            ap.error('Use submit ready --ahead N --papers-only --run PATH --time WALL for 64G jobs, N >= 0')
+        sys.path.insert(0, str(REPO / 'tests'))
+        from experiments.papers.worker_queue import SETUP_SECONDS
+        if wall_seconds(a.time) <= SETUP_SECONDS:
+            ap.error('Leave time for work after setup')
+        if a.longer is not None:
+            try:
+                if wall_seconds(a.longer) <= wall_seconds(a.time):
+                    raise ValueError
+            except ValueError:
+                ap.error('Give a longer wall with --longer [days-]HH:MM:SS')
     if a.cmd == 'submit' and a.mem != MEM:
         if a.n != 'ready' or not re.fullmatch(r'[1-9]\d*G', a.mem):
             ap.error('Use --mem with submit ready and a whole number of gigabytes ending in G')

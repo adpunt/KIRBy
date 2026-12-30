@@ -31,6 +31,47 @@ def test_reservations_on_one_run(tmp_path):
         worker_queue.pending(tmp_path, [waiting(tmp_path, seconds='bad')])
 
 
+def test_waiting_estimates_show_only_distinct_jobs_with_matching_memory(tmp_path, capsys):
+    first = waiting(tmp_path, 1, partition='medium', start='2026-12-29T14:56:00')
+    jobs = [first, dict(first), waiting(tmp_path, 2, partition='short', reason='Resources',
+                                      start='2026-12-29T14:32:00'),
+            waiting(tmp_path, 3, partition='medium', start='2026-12-28T12:31:00'),
+            waiting(tmp_path, 4, partition='medium', start='N/A'),
+            waiting(tmp_path, 5, partition='medium', start='2026-02-30T12:00:00'),
+            waiting(tmp_path, 6, partition='medium', state='CF', reason='None'),
+            waiting(tmp_path, 7, reason='JobHeldUser'), waiting(tmp_path, 8, state='R'),
+            waiting(tmp_path / 'other', 9), waiting(tmp_path, 1, cluster='htc'),
+            waiting(tmp_path, 10, partition='long', mem_mb=worker_queue.large_gb() * 1024)]
+    for large, size in ((False, '64G'), (True, 'large')):
+        matching = worker_queue.pending(tmp_path, jobs, large=large)
+        worker_queue._waiting_report(tmp_path, jobs, matching, size, now=datetime(2026, 12, 28, 15))
+        out = capsys.readouterr().out
+        if large:
+            assert 'large | long Priority 1' in out and '1 without a start estimate' in out
+            assert 'medium' not in out
+        else:
+            assert 'medium Priority 4' in out and 'short Resources 1' in out
+            assert 'Configuring 1' in out and 'long Priority' not in out
+            assert '2 with future times, earliest 2026-12-29 14:32:00 for job 2' in out
+            assert '1 still pending after the listed time' in out
+            assert '2 without a start estimate' in out
+
+
+def test_job_time_can_change_without_the_job_name_changing(tmp_path):
+    jobs = [waiting(tmp_path, 1, 172800, left='12:00:00'),
+            waiting(tmp_path, 2, 43200, left='2-00:00:00'),
+            waiting(tmp_path, 3, 600, left='05:00', state='CF'),
+            waiting(tmp_path, 4, 600, left=None)]
+    pending = worker_queue.pending(tmp_path, jobs)
+    assert pending == {'1': 43200, '2': 172800, '3': 300, '4': 600}
+    assert worker_queue.unmatched([0, 0, 43000, 86400], pending) == [43000]
+    with pytest.raises(ValueError, match='Different walls'):
+        worker_queue.pending(tmp_path, jobs + [dict(jobs[0], left='1-00:00:00')])
+    for bad in ('not a time', '-01:00', '2-00:61:00'):
+        with pytest.raises(ValueError, match='time left'):
+            worker_queue.pending(tmp_path, [dict(jobs[0], left=bad)])
+
+
 def test_status_separates_general_jobs_and_future_work(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
 
@@ -85,6 +126,44 @@ def test_status_observes_search_holds_and_failed_units(tmp_path, monkeypatch, ca
     assert settings == (root / 'RUN_SETTINGS.json').read_bytes()
 
 
+def test_track_queue_across_login_sessions_and_reports(tmp_path, monkeypatch, capsys):
+    from experiments.papers import job_progress, job_status
+    from test_queue_ledgers import papers_fixture
+
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    (root / 'logs').mkdir(exist_ok=True)
+    jobs = [waiting(root, i, partition='medium') for i in range(1, 4)]
+    jobs.extend([jobs[0], waiting(root, 4, partition='medium', reason='JobHeldUser'),
+                 waiting(tmp_path, 5, partition='medium')])
+    now = 1_800_000_000
+    monkeypatch.setattr(job_progress.time, 'time', lambda: now)
+    monkeypatch.setattr(job_status, '_checked_claims', lambda state: [])
+    monkeypatch.setattr(queue, 'run', lambda *a, **k: pytest.fail('unexpected scheduler command'))
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: jobs)
+    before = {p: p.read_bytes() for p in (root / 'ledger.json', root / 'RUN_SETTINGS.json')}
+    cmd = ['status', '--run', str(root)]
+    log = root / 'logs/progress/checks.jsonl'
+    queue.main(cmd + ['--track'])
+    assert 'compare completed units and the queue' in capsys.readouterr().out
+    first = log.read_bytes()
+    assert json.loads(first)['queue'] == dict(waiting=3, active=0, ready=2, uncovered=0)
+    jobs[:] = jobs[2:3]
+    now += 600
+    queue.main(cmd + ['--summary'])
+    assert '1 uncovered' in capsys.readouterr().out
+    assert log.read_bytes() == first
+    now += 60
+    queue.main(cmd + ['--track', '--summary'])
+    out = capsys.readouterr().out
+    assert 'Queue over 11 min | waiting ARC jobs 3 to 1 | uncovered 0 to 1' in out
+    assert 'Change in completed units over 11 min | none' in out
+    now += 60
+    queue.main(cmd + ['--track', '--details'])
+    assert 'Queue over 1 min | counts unchanged' in capsys.readouterr().out
+    assert len(log.read_bytes().splitlines()) == 3
+    assert all(p.read_bytes() == saved for p, saved in before.items())
+
+
 def test_status_separates_retries_from_running_jobs(tmp_path, monkeypatch, capsys):
     from test_queue_ledgers import papers_fixture
     from experiments.papers import job_status
@@ -120,7 +199,163 @@ def test_status_separates_retries_from_running_jobs(tmp_path, monkeypatch, capsy
     assert 'search_pruned | 0 | 5 | 0 | 0 | 0 | 1' in out
     assert 'Progress | 1 running unit |' in out
     assert queue.papers_available(root) == ([0], 4)
+    queue.main(['status', '--summary', '--run', str(root)])
+    summary = capsys.readouterr().out
+    assert '1 confirmed active | 1 ready' in summary
+    assert '3 other claims to check' in summary
+    assert 'Claims | 5 recorded running | 1 confirmed active' in summary
+    assert 'timeout 2' in summary
+    # Only two hours of the three-hour allocation belong to the calculation.
+    # Neither the exhausted timeout nor the failed or unconfirmed jobs can add work.
+    assert 'Ready retries after time limits | 2.0 h used on the latest attempts | 1 of 1 timed' in summary
+    assert 'Last automatic attempt next' not in summary
+    assert 'retries after timeout 1' in summary
+    assert '1 waiting ARC job | 1 matched | 0 uncovered' in summary
+    assert 'Progress | 1 active' in summary
+    (root / 'logs').mkdir(exist_ok=True)
+    queue.main(['status', '--track', '--summary', '--run', str(root)])
+    record = json.loads((root / 'logs/progress/checks.jsonl').read_text())
+    assert record['queue'] == dict(waiting=1, active=1, ready=1, uncovered=0)
     assert before == path.read_bytes()
+
+
+def test_summary_counts_work_after_claims_without_opening_or_finishing_it(tmp_path, monkeypatch, capsys):
+    from _papers_search_fixture import write_views
+    from experiments.papers import plan, search_start
+
+    root = tmp_path / 'run'
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open'].update(search_pruned=True, pretraining_searches=True)
+    settings['experiments_search'] = 'pruned'
+    settings[search_start.TASKS] = ['herg_ki']
+    write_views(settings, 'herg_ki')
+    tasks = plan.build_rows(['herg_ki'])
+    current = ledger.PapersLedger(root)
+    stage = current.stage_of(tasks['herg_ki'], 'reps')
+    stage['status'] = 'done'
+    stage['units']['reps']['status'] = 'ok'
+    current.init(tasks, settings, pointer=False)
+    waiting_jobs = [waiting(root, n, partition='medium') for n in range(7)]
+    waiting_jobs += [waiting_jobs[0], waiting(root, 10, partition='medium', reason='JobHeldUser'),
+                     waiting(tmp_path / 'other', 11), waiting(root, 12, cluster='htc')]
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: waiting_jobs)
+    monkeypatch.setattr(queue, 'run', lambda *a, **k: pytest.fail('unexpected scheduler command'))
+    monkeypatch.setattr(queue, 'submit_worker', lambda *a, **k: pytest.fail('submitted a job'))
+    saved = {p: p.read_bytes() for p in (root / 'ledger.json', root / 'RUN_SETTINGS.json')}
+    with monkeypatch.context() as mp:
+        # The earlier December plan kept pretraining comparisons behind the main searches.
+        mp.setattr(plan, 'BACK_OF_QUEUE', (*plan.BACK_OF_QUEUE, plan.PRETRAINING_COMPARISON))
+        queue.main(['status', '--run', str(root), '--summary'])
+    first = capsys.readouterr().out
+    assert '1 recorded complete | 0 skipped' in first
+    assert '0 confirmed active | 5 ready' in first
+    assert 'Ready now | search_pruned 5' in first
+    assert '5 calculations | 7 waiting ARC jobs | 5 matched | 0 uncovered' in first
+    assert 'additional pretraining_searches 5' in first
+    assert '5 behind ready work' in first
+    assert '10 calculations | 7 waiting ARC jobs | 7 matched | 3 uncovered' in first
+    assert '10 without measured times' in first
+    assert first.count('Time limits | 64G | 83.9 h across waiting jobs') == 1
+    assert first.count('ARC waiting | 64G | medium Priority 7') == 1
+    assert first.count('7 without a start estimate') == 1
+    monkeypatch.setattr(plan, 'BACK_OF_QUEUE', tuple(
+        x for x in plan.BACK_OF_QUEUE if x != plan.PRETRAINING_COMPARISON))
+    queue.main(['status', '--run', str(root), '--summary'])
+    second = capsys.readouterr().out
+    assert '0 confirmed active | 10 ready' in second
+    assert '10 calculations | 7 waiting ARC jobs | 7 matched | 3 uncovered' in second
+    assert 'additional pretraining_searches' not in second
+    assert saved == {p: p.read_bytes() for p in saved}
+    assert not (root / 'logs' / 'progress').exists()
+    settings['open']['pretraining_searches'] = False
+    (root / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+    queue.main(['status', '--run', str(root), '--summary'])
+    last = capsys.readouterr().out
+    assert '0 confirmed active | 5 ready' in last
+    assert 'Including those calculations' not in last
+    # Record only what can start now, even when the report also gives a later estimate.
+    settings['open']['pretraining_searches'] = True
+    (root / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+    (root / 'logs').mkdir(exist_ok=True)
+    with monkeypatch.context() as mp:
+        mp.setattr(plan, 'BACK_OF_QUEUE', (*plan.BACK_OF_QUEUE, plan.PRETRAINING_COMPARISON))
+        queue.main(['status', '--track', '--summary', '--run', str(root)])
+    assert 'Including those calculations' in capsys.readouterr().out
+    log = root / 'logs/progress/checks.jsonl'
+    assert json.loads(log.read_text())['queue'] == dict(waiting=7, active=0, ready=5, uncovered=0)
+    queue.main(['status', '--track', '--run', str(root)])
+    assert 'ready 5 to 10 | uncovered 0 to 3' in capsys.readouterr().out
+    assert json.loads(log.read_text().splitlines()[-1])['queue']['uncovered'] == 3
+
+
+def test_summary_explains_closed_work_and_failures_by_attempt(tmp_path, monkeypatch, capsys):
+    from experiments.papers import plan
+
+    root = tmp_path / 'run'
+    task = 'abagym_Ang2'
+    rows = plan.build_rows([task])
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open'].update(search_pruned=True)
+    settings['experiments_search'] = 'pruned'
+    settings['early_experiments'] = {'paper2': ['c04'], 'paper3': ['s01']}
+    current = ledger.PapersLedger(root)
+    current.init(rows, settings, pointer=False)
+    current.load()
+    row = current.row(task)
+    search = current.stage_of(row, 'search_pruned')
+    build = current.stage_of(row, 'reps')
+    for fold in (2, 3, 4):
+        search['units'][f'search_f{fold}'].update(status='failed', attempts=1 if fold == 2 else 2)
+    monkeypatch.setattr(worker_queue, '_later_priority', lambda *args: [])
+    worker_queue.summary(current, [], [], [(row, build, 'reps')])
+    out = capsys.readouterr().out
+    # Two original searches and the two individually opened experiments need views.
+    assert '4 waiting for views | 3 failed' in out
+    assert 'abagym_Ang2 search_pruned | fold 2 | 1 attempt' in out
+    assert 'abagym_Ang2 search_pruned | folds 3, 4 | 2 attempts each' in out
+    assert '1 ready' in out
+    with pytest.raises(ValueError, match='claims and outstanding'):
+        missing = ('arc', 'reps', 'other', 'reps', {}, 'active')
+        worker_queue.summary(current, [], [missing], [])
+
+
+def test_status_keeps_elapsed_retry_time_separate_from_hours_waiting(capsys):
+    from experiments.papers.job_status import MAX_ATTEMPTS_STALE
+
+    def claim(fold, tries, duration, status='timeout'):
+        return ('arc', 'search_pruned', 'herg_ki', f'search_f{fold}', {'attempts': tries},
+                status, 'TIMEOUT', 'medium', duration)
+
+    claims = [claim(0, 1, 3600), claim(1, MAX_ATTEMPTS_STALE - 1, 7200),
+              claim(2, 1, None), claim(3, 1, float('nan')), claim(4, MAX_ATTEMPTS_STALE, 7200)]
+    worker_queue._timeout_cost([*claims, claims[0]], {id(c[4]) for c in claims[:4]})
+    text = capsys.readouterr().out
+    assert '3.0 h used on the latest attempts | 2 of 4 timed' in text
+    assert text.count('Last automatic attempt next') == 1
+    assert 'herg_ki search_pruned search_f1' in text
+    worker_queue._timeout_cost(claims, {id(claims[2][4])})
+    assert 'time unavailable | 0 of 1 timed' in capsys.readouterr().out
+    worker_queue._timeout_cost(claims, set())
+    assert not capsys.readouterr().out
+
+
+def test_summary_reserves_big_workers_and_matches_time_once(tmp_path, capsys):
+    from types import SimpleNamespace
+
+    current = SimpleNamespace(root=tmp_path, required_wall=lambda row, step, key: row['seconds'])
+    tasks = [({'seconds': sec, 'mem': mem}, {'name': 'paper2'}, 'c01')
+             for sec, mem in [(0, 'standard'), (28800, 'standard'), (0, 'big')]]
+    jobs = [waiting(tmp_path, 1, 3600),
+            waiting(tmp_path, 2, 172800, mem_mb=worker_queue.large_gb() * 1024),
+            waiting(tmp_path, 3, 172800, mem_mb=worker_queue.large_gb() * 1024)]
+    jobs[1]['left'] = '12:00:00'
+    coverage = worker_queue._capacity(current, jobs, tasks, 'Now', show_limits=True)
+    assert coverage == dict(waiting=3, ready=3, uncovered=1)
+    out = capsys.readouterr().out
+    assert '64G | 1.0 h across waiting jobs' in out
+    assert f'at least {worker_queue.large_gb()}G | 60.0 h across waiting jobs' in out
+    assert '2 calculations | 1 waiting ARC job | 1 matched | 1 uncovered | 1 without measured times' in out
+    assert '1 calculation | 2 waiting ARC jobs | 1 matched | 0 uncovered | 1 without measured times' in out
 
 
 def test_one_unit_for_each_sufficient_wall():
@@ -160,6 +395,108 @@ def test_setup_inclusive_boundary_matches_waiting_and_new_jobs(batch, monkeypatc
     output = capsys.readouterr().out
     assert '11:59:00 fits 2 eligible units' in output
     assert '47:59:00 fits 3 eligible units' in output
+
+
+def test_estimate_uses_only_the_same_search_and_prediction_task(tmp_path, capsys):
+    from test_queue_ledgers import ledger_row
+
+    root = tmp_path / 'run'
+    root.mkdir()
+    tasks = {
+        'herg_ki': ledger_row('search_pruned', search_f0=('ok', 3600), search_f1=('pending', None),
+                              search_f0__capped=('ok', 7200), search_f1__capped=('pending', None),
+                              search_f1__uncapped=('pending', None), search_f2__capped=('failed', 90000)),
+        'logd': ledger_row('search_pruned', search_f0=('pending', None)),
+    }
+    steps = tasks['herg_ki']['stages']
+    steps += ledger_row('pretraining_searches', search_f0=('ok', 3600), search_f1=('pending', None))['stages']
+    steps += ledger_row('paper2', c01=('pending', None), c04=('ok', 3600))['stages']
+    steps += ledger_row('paper3', s01=('pending', None))['stages']
+    steps += ledger_row('paper3_noise_rest', n43__gaussian=('pending', None))['stages']
+    tasks['logd']['stages'] += ledger_row('pretraining_searches', search_f0=('pending', None))['stages']
+    tasks['logd']['stages'] += ledger_row('paper2', c04=('pending', None))['stages']
+    timings = queue.estimate_steps(tasks, tasks, papers=True)
+    assert timings['search_pruned'] == dict(left=4, seconds=10800, no_time=2, longest=7200)
+    assert timings['pretraining_searches'] == dict(left=2, seconds=3600, no_time=1, longest=3600)
+    assert timings['paper2'] == dict(left=2, seconds=0, no_time=2, longest=0)
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open'].update(search_pruned=True, pretraining_searches=True)
+    settings['experiments_search'] = 'pruned'
+    settings['early_experiments'] = {'paper2': ['c04'], 'paper3': ['s01']}
+    (root / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+    (root / 'ledger.json').write_text(json.dumps(dict(kind='papers', rows=tasks)))
+    saved = {p: p.read_bytes() for p in root.iterdir()}
+    queue.main(['estimate', '--run', str(root)])
+    out = capsys.readouterr().out
+    assert 'open steps have 4.0 estimated hours for 3 of 6 pending calculations. 3 without matching times' in out
+    assert 'partly open steps have 3 pending calculations without matching times' in out
+    assert 'Paper 2 | only these experiments are open | c04' in out
+    assert 'Paper 3 | only these experiments are open | s01' in out
+    assert queue.estimate_group('paper3_noise_rest', settings) == 'closed'
+    assert saved == {p: p.read_bytes() for p in root.iterdir()}
+
+
+def test_hours_for_new_folds_do_not_assume_they_can_resume(capsys):
+    from test_queue_ledgers import ledger_row
+
+    task = ledger_row('search_pruned', search_f0=('pending', None), search_f1=('pending', None),
+                      search_f2=('pending', None), search_f3=('ok', 215.7), search_f4=('pending', None),
+                      search_f3__capped=('ok', 3600), search_f4__capped=('pending', None))
+    task['dataset'] = 'herg_ki'
+    step = task['stages'][0]
+    units = step['units']
+    units['search_f3']['attempts'] = 2
+    rows = {'herg_ki': task}
+
+    def report():
+        candidates = [(task, step, key) for key, unit in units.items() if unit['status'] == 'pending']
+        worker_queue.report_retry_times(candidates)
+        return capsys.readouterr().out
+
+    assert 'Only retry times available for 4 first attempts | herg_ki search_pruned (4)' in report()
+    assert queue.estimate_steps(rows, {}, papers=True)['search_pruned'] == dict(
+        left=5, seconds=3600, longest=3600, no_time=4)
+    assert queue.done_seconds(rows)['herg_ki', 'search_pruned', 'search_f3'] == 215.7
+    units['search_f4'].update(status='ok', attempts=1, seconds=26364.5)
+    assert report() == ''
+    assert queue.estimate_steps(rows, {}, papers=True)['search_pruned'] == dict(
+        left=4, seconds=3600 + 3 * 26364.5, longest=26364.5, no_time=0)
+    units['search_f0']['attempts'] = 1
+    assert queue.estimate_steps(rows, {}, papers=True)['search_pruned'] == dict(
+        left=4, seconds=3600 + 2 * 26364.5, longest=26364.5, no_time=1)
+
+
+def test_success_after_failure_only_counts_in_the_comparison_history(capsys):
+    from test_queue_ledgers import ledger_row
+
+    task = ledger_row('full_check', full__svm__f0=('ok', 120), full__svm__f1=('pending', None),
+                      full__dnn__f0=('ok', 300), full__dnn__f1=('pending', None))
+    task['dataset'] = 'logd'
+    step = task['stages'][0]
+    step['units']['full__svm__f0'].update(attempts=1, previous_failures=[{'status': 'failed'}])
+    tasks = {'logd': task}
+    worker_queue.report_retry_times([(task, step, 'full__svm__f1'), (task, step, 'full__dnn__f1')])
+    assert 'logd full_check (1)' in capsys.readouterr().out
+    assert queue.estimate_steps(tasks, {}, papers=True)['full_check'] == dict(
+        left=2, seconds=300, longest=300, no_time=1)
+    assert queue.comparison_times(queue.done_seconds(tasks))['full_check', 'logd', 'svm'] == {0: 120}
+    assert queue.estimate_steps(tasks, {})['full_check']['seconds'] == 420
+
+
+def test_estimate_keeps_pretraining_objectives_and_noise_experiments_separate():
+    from test_queue_ledgers import ledger_row
+
+    tasks = {'qm9': ledger_row('pretraining', chembl_activity__f0=('ok', 300),
+                               hidden_features__f1=('pending', None), chembl_activity__f2=('pending', None))}
+    noise = ledger_row('paper3', n43__gaussian=('ok', 30), n43__grouped_shifted=('pending', None),
+                       n45__grouped_shifted=('pending', None), s01=('ok', 111))
+    tasks['qm9']['stages'].extend(noise['stages'])
+    estimates = queue.estimate_steps(tasks, {}, papers=True)
+    assert estimates['pretraining'] == dict(left=2, seconds=300, no_time=1, longest=300)
+    assert estimates['paper3'] == dict(left=2, seconds=0, no_time=2, longest=0)
+    noise['stages'][0]['units']['n43__gaussian']['verified_fold0'] = True
+    updated = queue.estimate_steps(tasks, {}, papers=True)
+    assert updated['paper3'] == dict(left=2, seconds=30, no_time=1, longest=30)
 
 
 def test_papers_order_ignores_another_tasks_failed_timing():
@@ -241,6 +578,21 @@ def test_two_batches_on_one_queue(batch, capsys):
     run(1)
     assert sent[-1] == '47:59:00'
     assert '0 units after the waiting workers' in capsys.readouterr().err
+
+
+def test_time_remaining_changes_during_probe(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    jobs.append(waiting(root, seconds=172800, left='2-00:00:00'))
+    original = queue.probe
+
+    def probe(**kwargs):
+        jobs[0]['left'] = '11:59:00'
+        return original(**kwargs)
+
+    monkeypatch.setattr(queue, 'probe', probe)
+    with pytest.raises(SystemExit, match='Waiting workers changed'):
+        run('ready', '--long')
+    assert not sent
 
 
 def test_waiting_list_changes_during_probe(batch, monkeypatch):
@@ -494,3 +846,174 @@ def test_ready_work_counts_each_previous_attempt_once():
     assert worker_queue.ready_breakdown(available) == (
         'Included in ready work | first attempts 1 | returned to pending 1 | '
         'retries after timeout 1 | retries after failure 1')
+
+
+def test_advance_jobs_use_the_requested_time_only_after_covering_actual_needs():
+    day = 24 * 3600
+    wall, longer = 2 * day, 3 * day
+    times = [0] * 114 + [day] * 12 + [wall]
+    workers = {str(i): wall for i in range(119)}
+    assert worker_queue.ahead_plan(times, workers, wall, 15, longer) == (7, 1, 15, 0)
+    workers.update({str(i): wall for i in range(119, 126)})
+    workers['long'] = longer
+    assert worker_queue.ahead_plan(times, workers, wall, 15) == (0, 0, 15, 0)
+    workers.update({str(i): wall for i in range(126, 141)})
+    assert worker_queue.ahead_plan(times, workers, wall, 15) == (0, 0, 0, 15)
+    assert worker_queue.ahead_plan(times + [0] * 15, workers, wall, 0) == (0, 0, 0, 0)
+    assert worker_queue.ahead_plan([day], {'1': wall, '2': day}, wall, 1) == (0, 0, 1, 0)
+    assert worker_queue.ahead_plan([day], {'1': wall, '2': day + 301}, wall, 1) == (0, 0, 0, 1)
+    with pytest.raises(ValueError, match='48:01:00'):
+        worker_queue.ahead_plan([wall - 300], {}, day, 15, wall)
+
+
+def test_review_names_only_pending_jobs_that_can_be_removed_together(tmp_path, capsys):
+    jobs = [waiting(tmp_path, i, seconds=3600, dep='') for i in range(1, 6)]
+    jobs += [waiting(tmp_path, 6, seconds=7200, dep=''), waiting(tmp_path, 7, state='CF'),
+             waiting(tmp_path, 8, dep='afterok:99'), waiting(tmp_path, 9, state='R'),
+             waiting(tmp_path, 10, reason='JobHeldUser'), waiting(tmp_path, 11, reason='JobHeldAdmin'),
+             waiting(tmp_path, 12, cluster='htc'), waiting(tmp_path / 'other', 13),
+             waiting(tmp_path, 14, mem_mb=worker_queue.large_gb() * 1024)]
+    workers = worker_queue.pending(tmp_path, jobs)
+    worker_queue.pending_review(tmp_path, jobs, [6800, 1, 2], workers, 3600, 3)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith(' | 10')
+    assert lines[1].endswith(' | 5, 4')
+    assert lines[2].endswith('No jobs held or released.')
+    worker_queue.pending_review(tmp_path, jobs, [50000], workers, 3600, 0)
+    assert 'Pending ARC jobs beyond' not in capsys.readouterr().out
+
+
+def test_advancing_the_queue_protects_long_work_and_rechecks_the_request(batch, monkeypatch, capsys):
+    root, run, jobs, sent = batch
+    needs = [0, 0, 56160]
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path, **kw: (path, needs.copy()))
+    args = ('--time', '11:59:00', '--longer', '47:59:00', '--ahead', '2')
+    jobs.append(waiting(root, 1))
+    run('ready', *args, '--dry-run')
+    text = capsys.readouterr().out
+    assert '1 job on arc medium' in text and '3 jobs on arc short' in text
+    assert '2 uncovered' in text and '2 to add' in text
+    assert not sent and not (root / 'worker_submissions.lock').exists()
+    preview = text.split('--preview-id ')[1].split()[0]
+    with pytest.raises(SystemExit, match='request changed'):
+        run('ready', *args, '--preview-id', '0' * 16)
+    assert not sent
+    run('ready', *args, '--preview-id', preview)
+    assert sent == ['47:59:00', '11:59:00', '11:59:00', '11:59:00']
+    run('ready', *args)
+    assert len(sent) == 4
+    needs.append(1)
+    with pytest.raises(SystemExit, match='request changed'):
+        run('ready', *args, '--preview-id', preview)
+    assert len(sent) == 4
+
+
+def test_advance_keeps_only_verified_starts_across_both_checks(batch, monkeypatch, capsys):
+    root, run, jobs, sent = batch
+    jobs.extend(waiting(root, n, mem_mb=65536) for n in range(2))
+    target = [('test', 'search_pruned', f'search_f{i}') for i in range(3)]
+    requests = ('--time', '11:59:00', '--longer', '47:59:00', '--ahead', '2')
+    starts = []
+
+    def available(n, path, *, review, **kwargs):
+        if not n and len(starts) == 1:
+            start(1)
+        ready = {key: (1, 500 if i < 2 else 56160)
+                 for i, key in enumerate(target) if i >= len(starts)}
+        review.update(work=(ready, starts.copy()), settings={})
+        return path, [seconds for attempt, seconds in ready.values()]
+
+    def start(i):
+        jobs[i].update(state='R', start='2026-12-28T15:00:00', left='11:56:00')
+        starts.append((str(i), '2026-12-28T15:01:00', target[i], 1, 500))
+
+    monkeypatch.setattr(queue, 'papers_run', available)
+    run('ready', *requests, '--dry-run')
+    token = capsys.readouterr().out.split('--preview-id ')[1].split()[0]
+    start(0)
+    run('ready', *requests, '--preview-id', token)
+    assert sent == ['47:59:00', '11:59:00', '11:59:00']
+    assert '0 waiting ARC jobs | 1 ready calculations | same request' in capsys.readouterr().out
+    run('ready', *requests, '--preview-id', token)
+    assert len(sent) == 3
+
+
+@pytest.mark.parametrize('change', ['missing', 'wrong_job', 'before_job', 'retry',
+                                    'different_fold', 'time', 'settings', 'unclaimed',
+                                    'different_wall', 'different_run', 'other_cluster'])
+def test_advance_rejects_unverified_start_even_for_the_same_number_of_jobs(
+        batch, monkeypatch, capsys, change):
+    root, run, jobs, sent = batch
+    jobs.append(waiting(root, 7, mem_mb=65536))
+    key = 'herg_ki', 'search_pruned', 'search_f3'
+    ready = {key: (2, 1000)}
+    claimed = []
+    settings = {}
+    args = ('--time', '11:59:00', '--ahead', '1')
+
+    def available(n, path, *, review, **kwargs):
+        review.update(work=(ready.copy(), claimed.copy()), settings=dict(settings))
+        return path, [seconds for attempt, seconds in ready.values()]
+
+    monkeypatch.setattr(queue, 'papers_run', available)
+    run('ready', *args, '--dry-run')
+    token = capsys.readouterr().out.split('--preview-id ')[1].split()[0]
+    jobs[0].update(state='R', start='2026-12-28T15:00:00')
+    ready.clear()
+    if change == 'settings':
+        settings['changed'] = True
+    if change == 'different_wall':
+        jobs[0]['name'] = worker_queue.prefix(root) + '20000'
+    if change == 'different_run':
+        jobs[0]['name'] = worker_queue.prefix(root / 'elsewhere') + '43140'
+    if change == 'other_cluster':
+        jobs[0]['cluster'] = 'htc'
+    if change == 'missing':
+        jobs.clear()
+    if change == 'unclaimed':
+        jobs.append(waiting(root, 9, state='R', mem_mb=65536))
+    claimed.append(('9' if change == 'wrong_job' else '7',
+                    '2026-12-28T14:59:00' if change == 'before_job' else '2026-12-28T15:01:00',
+                    ('herg_ki', 'search_pruned', 'search_f4') if change == 'different_fold' else key,
+                    3 if change == 'retry' else 2, 1100 if change == 'time' else 1000))
+    with pytest.raises(SystemExit, match='request changed'):
+        run('ready', *args, '--preview-id', token)
+    assert not sent
+
+
+def test_ahead_refuses_inadequate_or_unverified_limits_before_sending_anything(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path, **kw: (path, [0, 56160]))
+    args = ('--time', '11:59:00', '--ahead', '2')
+    with pytest.raises(SystemExit, match='--longer'):
+        run('ready', *args)
+    with pytest.raises(SystemExit, match='--longer'):
+        run('ready', *args, '--longer', '15:00:00')
+    with pytest.raises(SystemExit, match='No verified ARC start time'):
+        run('ready', *args, '--longer', '25:00:00')
+    assert not sent
+
+
+def test_ahead_never_uses_an_earlier_waiting_list_or_changed_demand(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    args = ('--time', '47:59:00', '--ahead', '3')
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path, **kw: (path, [4320] if n else []))
+    with pytest.raises(SystemExit, match='Ready work changed'):
+        run('ready', *args)
+    checks = iter(([], [waiting(root, 1)]))
+    monkeypatch.setattr(queue, 'my_jobs', lambda **kw: next(checks))
+    with pytest.raises(SystemExit, match='Waiting workers changed'):
+        run('ready', *args)
+    assert not sent
+
+
+def test_advance_requires_explicit_run_time_and_count(tmp_path):
+    args = ['submit', 'ready', '--papers-only', '--run', str(tmp_path)]
+    for extras in (['--ahead', '1'], ['--time', '12:00:00', '--longer', '24:00:00'],
+                   ['--time', '12:00:00', '--ahead', '-1'],
+                   ['--time', '12:00:00', '--ahead', '1', '--longer', 'bad'],
+                   ['--time', '12:00:00', '--ahead', '1', '--mem', '512G'],
+                   ['--time', '00:05:00', '--ahead', '1']):
+        with pytest.raises(SystemExit) as exc:
+            queue.main(args + extras)
+        assert exc.value.code == 2

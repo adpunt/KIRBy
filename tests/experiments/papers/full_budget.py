@@ -110,7 +110,8 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
     identities = {m: dict(identity, **aug.constants(task, m)) for m in methods}
     expected = {((m,) if len(methods) > 1 else ()) + tuple(map(result_cache.canon, cfg)): cfg
                 for m in methods for cfg in saved_search._order(grid, widths, model)}
-    scores, inner = {}, {}
+    from kirby import _undefined_spearman
+    scores, inner, unranked = {}, {}, {}
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA trusted_schema=OFF')
@@ -136,13 +137,28 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
                 raise ValueError(f'{path}: wrong number of inner folds')
             scores[key] = row['score_mean']
             inner[key] = json.loads(row['fold_scores_json'])
+        filters = dict(tier=identity['tier'], objective='predictive', model=model) if general_model_only else {}
+        for record, evidence in _undefined_spearman.read(
+                db, filters, inner_folds=source['input_record']['inner_folds']):
+            method = record['aug_strategy']
+            key = ((method,) if len(methods) > 1 else ()) + tuple(record[k] for k in axes)
+            if (method not in identities or key not in expected or key in scores or key in unranked
+                    or evidence['phase'] != 'all'
+                    or any(record[k] != v for k, v in identities[method].items())):
+                raise ValueError(f'{path}: unexpected undefined Spearman for {key}')
+            unranked[key] = {k: v for k, v in evidence.items() if k != 'time_seconds'}
     if audit._stamp(path) != before:
         raise ValueError(f'{path}: scores changed during verification')
     if partial:
-        # Count only scores which passed the same checks as the final report.
-        return len(scores), len(expected)
-    if not scores or len(scores) != len(expected):
-        raise ValueError(f'{path}: found {len(scores)} of {len(expected)} configurations')
+        # An undefined Spearman is finished work but cannot count as a score.
+        return len(scores), len(expected), len(unranked)
+    if not scores or len(scores) + len(unranked) != len(expected):
+        raise ValueError(f'{path}: found {len(scores) + len(unranked)} of {len(expected)} configurations')
+    if unranked:
+        required = {(m, b) for m in methods for b in grid['budgets']}
+        scored = {(k[0] if len(methods) > 1 else methods[0], expected[k][1]) for k in scores}
+        if required - scored:
+            raise ValueError(f'{path}: missing required scores at {sorted(required - scored)}')
     best = (min if source['lower_is_better'] else max)(scores.values())
     def winner(key):
         a, _, i, e, c = expected[key]
@@ -150,25 +166,28 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
         if len(methods) > 1:
             entry['aug_condition'] = key[0]
         return entry
-    winners = [winner(k) for k in expected if scores[k] == best]
+    winners = [winner(k) for k in expected if k in scores and scores[k] == best]
     trials = [(k, scores[k], inner[k]) for k in sorted(scores)]
+    trials.extend((k, None, unranked[k]) for k in sorted(unranked))
     digest = hashlib.sha256(json.dumps(trials, separators=(',', ':')).encode()).hexdigest()
-    result = dict(score=best, winners=winners, configurations=len(scores), db=str(path),
+    result = dict(score=best, winners=winners, configurations=len(expected), db=str(path),
                   scores_sha256=digest)
+    if unranked:
+        result['undefined_spearman'] = len(unranked)
     choose = min if source['lower_is_better'] else max
     if by_condition:
         result['by_condition'] = {
             str(b): {m: choose(scores[k] for k, cfg in expected.items()
-                               if cfg[1] == b and (len(methods) == 1 or k[0] == m))
+                               if k in scores and cfg[1] == b and (len(methods) == 1 or k[0] == m))
                      for m in methods} for b in grid['budgets']}
     if len(grid['budgets']) > 1:
         by_budget = {}
         for budget in grid['budgets']:
             keys = [k for k, cfg in expected.items() if cfg[1] == budget]
-            score = choose(scores[k] for k in keys)
+            score = choose(scores[k] for k in keys if k in scores)
             by_budget[str(budget)] = dict(
                 score=score, configurations=len(keys),
-                winners=[winner(k) for k in keys if scores[k] == score])
+                winners=[winner(k) for k in keys if k in scores and scores[k] == score])
         result.update(budgets=by_budget, top_budgets=[
             b for b in grid['budgets'] if by_budget[str(b)]['score'] == best])
         result.pop('winners')
@@ -199,9 +218,11 @@ def run_grid(task, fold, model, source, grid, *, n=5):
     path = _database(os.environ['KIRBY_CACHE_DIR'], task, n, fold)
     resumed = path.exists()
     if resumed:
-        count, total = _read(path, task, model, source, grid, partial=True)
-        print(f'{task} fold {fold} {model} | checked {count} of {total} saved settings | '
-              f'{total - count} settings still need scores', flush=True)
+        scores, total, undefined = _read(path, task, model, source, grid, partial=True)
+        count = scores + undefined
+        detail = f' | {scores} scores, {undefined} undefined Spearman' if undefined else ''
+        print(f'{task} fold {fold} {model} | checked {count} of {total} saved settings{detail} | '
+              f'{total - count} settings still need evaluation', flush=True)
 
     data, train, actual = fold_inputs(task, fold, n)
     labels, groups = np.asarray(data['labels']), data['groups']
@@ -242,6 +263,12 @@ def run_grid(task, fold, model, source, grid, *, n=5):
 
 
 def fold_inputs(task, fold, n):
+    data, folds, actual = folds_and_inputs(task, fold, n)
+    return data, folds[fold][0], actual
+
+
+def folds_and_inputs(task, fold, n):
+    """Keep the other splits for checking independent jobs on the same task."""
     from experiments.noise.noise_helpers import (
         load_noise_data, molecule_mean_data, MOLECULE_MEAN_SEARCH_SUFFIX)
     from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
@@ -260,8 +287,9 @@ def fold_inputs(task, fold, n):
         raise ValueError(f'{task}: wrong input kind or task type')
     labels, groups = np.asarray(data['labels']), data['groups']
     horizon = int(data.get('label_horizon') or 0)
-    train, heldout = nested_cv_outer_folds(
+    folds = nested_cv_outer_folds(
         data['reps'], labels, groups, n, 42, spec.task_type,
-        input_kind='vector', label_horizon=horizon)[fold]
+        input_kind='vector', label_horizon=horizon)
+    train, heldout = folds[fold]
     actual = search_inputs.record(task, data, train, heldout, fold=fold, n=n, seed=42, suffix=suffix)
-    return data, train, actual
+    return data, folds, actual

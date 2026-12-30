@@ -1,11 +1,12 @@
 """Small synthetic ledgers, with no cluster calls, timeouts or model fitting."""
 from copy import deepcopy
+import sqlite3
 
 import pytest
 
 from experiments.papers import job_status, ledger, original_folds as folds, plan, recover_search_summary
 from slurm_scripts import papers_tonight as tonight
-from test_papers_recover_search_summary import example, step, TASK, KEY  # noqa: F401
+from test_papers_recover_search_summary import example, mixed_code, step, TASK, KEY  # noqa: F401
 
 
 def _report(root, monkeypatch, capsys):
@@ -115,3 +116,75 @@ def test_no_false_credit_for_missing_outputs_or_unconfirmed_jobs(example, monkey
     _, _, counts = folds.tally(live, checked, [])
     assert set(counts) == {folds.MISSING, folds.UNKNOWN, folds.INVALID, folds.HELD, folds.SKIPPED}
     assert 'exhausted' in counts[folds.HELD][0][-1]
+
+
+def test_failed_save_has_checked_scores_but_no_credit_or_write(mixed_code, monkeypatch, capsys):
+    current, db, log, path = mixed_code
+    files = (current.path, db, log, current.root / ledger.SETTINGS_NAME)
+    saved = [f.read_bytes() for f in files]
+    row = current.row('herg_ki')
+    search = current.stage_of(row, folds.STEP)
+    work = search['units']['search_f3']
+    out = _report(current.root, monkeypatch, capsys)
+    assert '0 of 5 verified | 5 outstanding' in out and folds.RETRY + ' | 1' in out
+    assert 'verified inner rmse' in out and 'winner report missing' in out
+    assert '--missing-winner 3' in out and '--apply' not in out
+    assert folds.RECOVER not in out
+    for summary in (True, False):
+        tonight._counts(current, [], [(row, search, 'search_f3')], summary=summary)
+        text = capsys.readouterr().out
+        assert 'error saving the winning settings' in text and '--original-folds' in text
+        assert 'A feature budget warning' not in text and 'eligible for retry' in text
+    with pytest.raises(ValueError, match='reported attempt changed'):
+        recover_search_summary.missing_winner(current.root, 'herg_ki', 3,
+                                              report_work=dict(work, attempts=2))
+    assert [f.read_bytes() for f in files] == saved and not path.exists()
+
+
+def test_missing_winner_with_incomplete_database_is_an_error(mixed_code, monkeypatch, capsys):
+    current, db, log, path = mixed_code
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM results WHERE model='knn'")
+    before = current.path.read_bytes()
+    with pytest.raises(SystemExit):
+        _report(current.root, monkeypatch, capsys)
+    out = capsys.readouterr().out
+    assert '0 of 5 verified' in out and folds.INVALID + ' | 1' in out
+    assert '--missing-winner' not in out and 'verified inner rmse' not in out
+    assert current.path.read_bytes() == before and not path.exists()
+
+
+def test_previous_save_error_does_not_mask_later_failure(mixed_code, monkeypatch, capsys):
+    current, db, log, path = mixed_code
+    with log.open('a') as stream:
+        stream.write(log.read_text().splitlines()[0] + '\nValueError: No finite score\n')
+    out = _report(current.root, monkeypatch, capsys)
+    assert '0 of 5 verified' in out and folds.RETRY + ' | 1' in out
+    assert '--missing-winner' not in out and 'verified inner rmse' not in out
+    assert not path.exists()
+
+
+@pytest.mark.parametrize('new_job', [False, True])
+def test_installer_rechecks_for_jobs_after_verification(example, monkeypatch, capsys, new_job):
+    from experiments.papers import worker_queue
+
+    current, _, _ = example
+    run, repo = current.root, current.root.parent
+    before = current.path.read_bytes()
+    jobs = [dict(cluster='arc', state='R', id='14381211', name=worker_queue.prefix(run) + '7200')]
+    readings = iter([[], jobs if new_job else []])
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda *, strict: next(readings))
+    monkeypatch.setattr(tonight, '_worker_code', lambda *args: True)
+    monkeypatch.setattr(job_status, '_checked_claims', lambda *a, **kw: iter(()))
+    args = ['--run', str(run), '--worker-repo', str(repo), '--original-folds', '--details',
+            '--before-install']
+    if new_job:
+        with pytest.raises(SystemExit):
+            tonight.main(args)
+    else:
+        tonight.main(args)
+    result = capsys.readouterr()
+    assert 'Original pruned folds | ' in result.out
+    assert ('Installation check | No active or unconfirmed' in result.out) == (not new_job)
+    assert ('14381211' in result.err) == new_job
+    assert current.path.read_bytes() == before

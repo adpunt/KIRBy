@@ -65,7 +65,8 @@ def record(settings, task, fold, *, inner_folds=None, verify=False, method='none
             raise ValueError(f'Missing original search inputs for {task} fold {fold}')
         report = audit._pruning_path(path, clean_tier(task), saved['condition'], method)
         before, info = audit._checked_pruning_record(report, 'general')
-        expected = (info.get('configs_after'), info.get('survivors_sha256'))
+        expected = (info.get('configs_after'), info.get('survivors_sha256'),
+                    info.get('undefined_spearman', 0), info.get('undefined_sha256'))
     result = record_from_path(path, task, fold, settings['n_outer_folds'], full._representations(task),
                               inner_folds=inner_folds, verify=verify, method=method,
                               expected=expected)
@@ -154,6 +155,16 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
             if not previous or score != previous['score']:
                 budgets[budget] = dict(score=score, winners=[])
             budgets[budget]['winners'].append(choice)
+        from experiments.papers import audit
+        expected = dict(constants, labels_hash=identity['labels_hash'], groups_hash=identity['groups_hash'],
+                        rep_pool=identity['rep_pool'])
+        early, late, records = audit._pruned_undefined(
+            db, tier, 'predictive', metric, expected, grid, widths, set(keys), len(source.scores[0].folds))
+        if records:
+            info['undefined_spearman'] = {
+                constants['aug_strategy']: dict(pruning=len(early), all=len(late))}
+            digest.update(_json(sorted(records.items())).encode())
+            keys.extend(late)
     for entry in models.values():
         budgets = entry['budgets']
         if set(budgets) != set(map(str, grid['budgets'])):
@@ -162,7 +173,9 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
         entry['top_budgets'] = sorted(int(k) for k, b in budgets.items() if b['score'] == entry['score'])
     from kirby.find_best_hybrid import _pruned_keys_sha256
     summary = _json(dict(info, source_sha256=digest.hexdigest(), models=models))
-    return summary, len(source.scores[0].folds), (len(keys), _pruned_keys_sha256(keys))
+    selection = (len(keys), _pruned_keys_sha256(keys), len(early),
+                 _pruned_keys_sha256(early) if early else None)
+    return summary, len(source.scores[0].folds), selection
 
 
 def _file(root, task, fold, method='none'):
@@ -190,6 +203,13 @@ def _check(source, settings, task, fold, method='none'):
             or source['lower_is_better'] is not spec.lower_is_better
             or any(source[k] != v for k, v in identity.items())):
         raise ValueError('Different pruned prediction task, models, budgets or metric')
+    if 'undefined_spearman' in source:
+        counts = source['undefined_spearman']
+        if (spec.metric != 'spearman' or not isinstance(counts, dict) or set(counts) != {method}
+                or not isinstance(counts[method], dict) or set(counts[method]) != {'pruning', 'all'}
+                or any(type(n) is not int or n < 0 for n in counts[method].values())
+                or not sum(counts[method].values())):
+            raise ValueError('Invalid counts of undefined Spearman configurations')
     widths, details = source['widths'], source['input_record']
     aug.check_inputs(details, task, method)
     grid, distance = aug.grid_for(grid, method), aug.grid_for(distance, method)
@@ -240,17 +260,17 @@ def _envelope(db, revision, pruning, source):
                 pruning=list(map(list, pruning)), source=source)
 
 
-def save(root, settings, task, fold, input_record, *, method='none'):
-    """Publish only after validating the actual inputs against the finished fold."""
+def _prepare(settings, task, fold, input_record, *, method, verify):
+    """Build the exact report in memory so a recovery preview never publishes a file."""
     from experiments.papers import audit, search_inputs
 
     db = _database(settings, task, fold, method)
-    path = _file(root, task, fold, method)
     revision = audit._search_stamp(db)
     pruning = audit.pruning_revisions(db, task, method)
     try:
         details = json.loads(_json(input_record))
-        source = record(settings, task, fold, method=method, inner_folds=details['inner_folds'])
+        source = record(settings, task, fold, method=method, inner_folds=details['inner_folds'],
+                        verify=verify)
         source['input_record'] = details
         _check(source, settings, task, fold, method)
         saved, _ = search_inputs._saved(settings, task, 'pruned', fold, method)
@@ -264,17 +284,42 @@ def save(root, settings, task, fold, input_record, *, method='none'):
     raw = _json(report).encode()
     if len(raw) > MAX_BYTES:
         raise ValueError('Pruned search report exceeds the size limit')
+    return source, raw, db, revision, pruning
+
+
+def _publish(path, task, method, raw, db, revision, pruning, *, exclusive=False):
+    from experiments.papers import audit
+
+    def unchanged():
+        if audit._search_stamp(db) != revision or audit.pruning_revisions(db, task, method) != pruning:
+            raise ValueError('Pruned search changed before saving')
+
     path.parent.mkdir(exist_ok=True)
+    if exclusive:
+        # During recovery the ledger lock protects status. The filesystem must
+        # also refuse to replace a competing report, even on volumes without links.
+        unchanged()
+        with path.open('xb') as report:
+            report.write(raw)
+        unchanged()
+        return
     stream = NamedTemporaryFile(dir=path.parent, delete=False)
     tmp = Path(stream.name)
     try:
         with stream:
             stream.write(raw)
-        if audit._search_stamp(db) != revision or audit.pruning_revisions(db, task, method) != pruning:
-            raise ValueError('Pruned search changed before saving')
+        unchanged()
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def save(root, settings, task, fold, input_record, *, method='none'):
+    """Publish only after validating the actual inputs against the finished fold."""
+    path = _file(root, task, fold, method)
+    source, raw, db, revision, pruning = _prepare(
+        settings, task, fold, input_record, method=method, verify=False)
+    _publish(path, task, method, raw, db, revision, pruning)
     return source
 
 

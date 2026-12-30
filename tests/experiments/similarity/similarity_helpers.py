@@ -181,6 +181,7 @@ def fold_training_inputs(data, train, held):
                                       heldout_sha256=digest(held), sources=sources)
     if inputs:
         details['training_inputs']['views_sha256'] = {**inputs['views_sha256'], **sources}
+        details['training_inputs']['widths'] = {k: int(v.shape[-1]) for k, v in current.items()}
     return dict(data, reps=current), details
 
 
@@ -566,7 +567,7 @@ def build_fold_entry(data, entry, *, train_idx, val_idx, model_factory=None,
     bp = entry['blueprint']
     augs = (data.get('augmentations')
             if (entry.get('aug_condition') or 'none') != 'none' else None)
-    return build_fold_hybrid(
+    built = build_fold_hybrid(
         {k: np.asarray(v)[tr] for k, v in reps.items()},
         {k: np.asarray(v)[va] for k, v in reps.items()},
         y[tr], bp,
@@ -580,6 +581,13 @@ def build_fold_entry(data, entry, *, train_idx, val_idx, model_factory=None,
         **fold_hybrid_scoring_kwargs(
             bp, model=(model_factory() if model_factory else None),
             metric_fn=metric_fn, lower_is_better=lower_is_better))
+    # S10 can intentionally build at another budget. Only the original
+    # budget has a training selection that should reproduce exactly.
+    if (os.environ.get('KIRBY_PAPERS_RUN') and entry.get('feature_signature') is not None
+            and budget_override in (None, entry.get('budget'))):
+        from experiments.papers import selected_features
+        selected_features.checked_rebuild(entry, built[2], built[0].shape[1], 'Similarity comparison')
+    return built
 
 
 def entry_record(entry):
@@ -702,7 +710,10 @@ def sac_pair_sample(n, n_sample, scalable=False, seed=42):
     return pi, pj
 
 
-def permuted_delta_ranks(labels, pair_i, pair_j, is_clf=False, n_perm=200,
+PAIR_LABEL_SHUFFLES = 200
+
+
+def permuted_delta_ranks(labels, pair_i, pair_j, is_clf=False, n_perm=PAIR_LABEL_SHUFFLES,
                          seed=42, dtype=np.float32):
     """Ranked activity difference of those pairs under n_perm label shuffles.
 
@@ -2180,6 +2191,8 @@ def run_all(dataset_name: str, output_dir: str,
         kwargs = {}
         if exp_id in ('s01', 's02', 's08'):
             kwargs['n_sample'] = config.get('n_sample', 5000)
+        if exp_id == 's01' and force_rerun:
+            kwargs['force_rerun'] = True
         if exp_id == 's02':
             kwargs['weight_methods'] = config.get('weight_methods', ['lightgbm_gain'])
         # Budgets, neighbour counts and models are no longer passed from here

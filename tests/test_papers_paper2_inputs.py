@@ -98,7 +98,16 @@ def test_c04_learns_features_on_training_rows_without_a_search(tmp_path, monkeyp
 
     monkeypatch.setattr(c04, 'nested_cv_outer_folds', lambda *args: folds)
     monkeypatch.setattr(c04, 'compute_feature_importance', importance)
+    neighbours = c04.make_nearest_neighbors
+    counts = []
+
+    def measure(*args, **kw):
+        counts.append(kw['n_neighbors'])
+        return neighbours(*args, **kw)
+
+    monkeypatch.setattr(c04, 'make_nearest_neighbors', measure)
     result = c04.run(data, dict(n_splits=5, importance_methods=methods), str(tmp_path), task)
+    assert counts == [10] * (len(folds) * (1 + len(methods) * (1 + c04.N_WEIGHT_SHUFFLES)))
     result['dataset'] = task
     assert seen == [(40, n) for n in (2, 3, 3, 3, 3) for _ in methods]
     assert [r['training_view_widths'][name] for r in result['per_fold']] == [2, 3, 3, 3, 3]
@@ -112,6 +121,26 @@ def test_c04_learns_features_on_training_rows_without_a_search(tmp_path, monkeyp
         validate()
     with pytest.raises(ValueError, match='Missing c04'):
         paper2.validate(dict(dataset=task, result_status='skipped'), task, 'c04', settings)
+
+
+@pytest.mark.parametrize('dtype', [bool, np.uint8, np.int64, np.float32, np.float64])
+def test_c04_weights_keep_fractions_for_binary_features(dtype):
+    importance = np.array([0., 1., 4., 9.])
+    weights = c04._importance_to_weights(importance, dtype)
+    assert np.issubdtype(weights.dtype, np.floating)
+    if np.issubdtype(dtype, np.floating):
+        assert weights.dtype == dtype
+    np.testing.assert_allclose(weights, np.sqrt(importance) / 6.)
+
+
+def test_c04_must_match_importance_to_each_view_before_joining(monkeypatch):
+    x = np.arange(80).reshape(20, 4)
+    reps = {'first': x[:, :1], 'second': x[:, 1:]}
+    folds = [(np.arange(12), np.arange(12, 20))]
+    for bad in ({'first': [1]}, {'first': [1, 2], 'second': [3, 4]}):
+        monkeypatch.setattr(c04, 'compute_feature_importance', lambda *a, **kw: bad)
+        with pytest.raises(ValueError, match='importance.*fold 0'):
+            c04._compute_fold_importance(reps, x[:, 0], folds, ['lightgbm_gain'])
 
 
 def test_measurement_folds_compare_to_each_other(tmp_path, monkeypatch):

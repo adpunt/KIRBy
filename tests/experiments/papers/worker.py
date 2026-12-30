@@ -36,6 +36,10 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+if __name__ == '__main__' and '--help' not in sys.argv and '-h' not in sys.argv:
+    from slurm_scripts.papers_install import protect_worker
+    _checkout_lock = protect_worker(REPO)
+
 from experiments import worker as exp_worker                  # noqa: E402
 from experiments.orchestrate import ledger as L_mod, runner   # noqa: E402
 from experiments.papers import plan as P                      # noqa: E402
@@ -43,6 +47,46 @@ from experiments.papers import additional_search, main_augmentation, paper2, pre
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        read_settings, settings_env, reduction_request,
                                        experiment_search_hold, independent_of_search, search_cache)
+
+
+def _array_launch(root, job):
+    """Record the version after the original study gives this allocation to Papers."""
+    import subprocess
+    from experiments.papers import cache_history
+    from slurm_scripts import papers_install
+
+    parent = os.environ.get('SLURM_ARRAY_JOB_ID')
+    if parent is None and 'SLURM_ARRAY_TASK_ID' not in os.environ:
+        return True
+    index = os.environ.get('SLURM_ARRAY_TASK_ID', '')
+    match = cache_history._JOB.fullmatch(job)
+    if not (match and match[3] and parent and parent.isdigit() and index.isdigit()):
+        print('Check the array job identity. No launch recorded.', flush=True)
+        return False
+    cluster, number, node = match.groups()
+    try:
+        path = cache_history.array_log(root, cluster, number)
+        if path.parent.resolve() != path.parent:
+            raise ValueError(f'Check the path to {path}')
+        revision = papers_install.head(REPO)
+        if not re.fullmatch('[0-9a-f]{40}', revision):
+            raise ValueError('Unknown worker revision')
+        header = (f'papers job {number} cluster {cluster} node {node} array {parent}_{index}\n'
+                  f'commit {revision}  run {root}\n')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open('x') as stream:
+                stream.write(header)
+        except FileExistsError:
+            if not path.is_symlink() and path.is_file() and path.stat().st_size == len(header.encode()):
+                if path.read_text() == header:
+                    return True
+            raise ValueError(f'Keep the existing launch log and check {path}')
+        print(f'Array {parent}_{index} started Papers in {cluster} job {number}. Log {path}', flush=True)
+        return True
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f'Check the array worker launch. {exc}', flush=True)
+        return False
 
 
 def _latest_summary(log, marker, *, limit=4096):
@@ -518,6 +562,8 @@ def main(argv=None):
                          'pretraining_searches, search_reps_excluded, paper2, pretraining, '
                          'paper3 or paper3_noise_rest')
     ap.add_argument('--unit', default=None, help='only this unit, preserving earlier attempts')
+    ap.add_argument('--interactive-distances', choices=('preview', 'start'),
+                    help='Only a fresh, open C04 or S01 calculation on ARC. Start at most one.')
     ap.add_argument('--max-units', type=int, default=None)
     ap.add_argument('--sleep', type=float, default=0)
     ap.add_argument('--mem-gb', type=float, default=None)
@@ -537,6 +583,14 @@ def main(argv=None):
     root = resolve_run(a.run)
     if root is None:
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run ledger.py init')
+    if a.interactive_distances:
+        from functools import partial
+        import subprocess
+        from experiments.papers import session_distances
+        try:
+            return session_distances.run(a, root, partial(_work, ap=ap))
+        except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            ap.error(f'Check the interactive distance calculation. {exc}')
     L = PapersLedger(root)
     L.unit_timeout = a.unit_timeout
     if a.expected_smoke_retry is not None:
@@ -556,6 +610,10 @@ def main(argv=None):
                 or not re.fullmatch('[0-9a-f]{64}', a.expected_smoke_retry)):
             ap.error('Expected one timed calculation in an isolated Slurm worker check')
         L.smoke_retry_id = a.expected_smoke_retry
+    return _work(a, root, L, ap)
+
+
+def _work(a, root, L, ap):
     if not a.dry_run:
         from experiments.papers.resources import start_worker, view_claim_window
         try:
@@ -619,6 +677,8 @@ def main(argv=None):
                 print(f"    {k}: {' '.join(argv_)}")
         return
 
+    if not _array_launch(root, job):
+        return 1
     if a.sleep:
         print(f'sleeping {a.sleep:.0f}s before the first claim', flush=True)
         time.sleep(a.sleep)
@@ -648,7 +708,10 @@ def main(argv=None):
             if not a.stage or a.stage == P.PRETRAINING_STEP:
                 from experiments.papers.pretraining_ready import prepare
                 prepare(L, dataset=a.dataset)
-            L.set_remaining_wall(exp_worker.remaining_wall_s())
+            known_wall = L.set_remaining_wall(exp_worker.remaining_wall_s())
+            if not known_wall and ('SLURM_ARRAY_JOB_ID' in os.environ or 'SLURM_ARRAY_TASK_ID' in os.environ):
+                print('Cannot verify remaining time for this array job. No new claim.', flush=True)
+                break
             with exp_worker.locked_patiently(L):
                 if found:
                     L.apply_scan(found)

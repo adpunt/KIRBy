@@ -170,13 +170,21 @@ def s01_rep(name, record, axes, n_pairs, width=None):
 
 def s01_result(task, result, names, splits=None):
     from experiments.similarity import s01_similarity_baseline as s01
-    from experiments.similarity.similarity_helpers import knn_axes
+    from experiments.similarity.similarity_helpers import (
+        PAIR_LABEL_SHUFFLES, SIMILARITY_EXTRA, knn_axes,
+    )
 
     with _at(f'{task} S01'):
         _require(result['metric_name'] == 'spearman' and result['lower_is_better'] is False,
                  'Different correlation metric')
         records = result['folds']
-        size = records[0]['n_train'] + records[0]['n_val']
+        inputs = result['input_fingerprint']
+        size = inputs['n_samples']
+        widths = dict(inputs['reps'])
+        _require(len(widths) == len(inputs['reps']) and names <= widths.keys(),
+                 'Missing or duplicate S01 input representations')
+        _require(inputs['n_splits'] == result['n_outer_folds'], 'Different S01 fold counts')
+        _require(result['scaler_fit_scope'] == 'fold_train_rows', 'Different S01 scaling')
         axes = knn_axes(None, size)
         _require(result['knn_axes']['metrics'] == axes['metrics'], 'Different S01 distances')
         for i, fold in enumerate(records):
@@ -185,12 +193,22 @@ def s01_result(task, result, names, splits=None):
             _require(type(nt) is int and type(nv) is int and nt > 0 and nv >= 2 and nt + nv == size
                      and (splits is None or (nt, nv) == tuple(map(len, splits[i]))),
                      f'Different sample counts in fold {i}')
+            _require(fold['scaler_fit_scope'] == result['scaler_fit_scope'],
+                     f'Different S01 scaling in fold {i}')
             sample = fold['sac_sampling']
             count = sample['n_pairs']
-            _require(type(count) is int and 0 < count <= sample['n_pairs_available'] == nv * (nv - 1) // 2,
+            available = nv * (nv - 1) // 2
+            _require(type(count) is int and type(sample['n_pairs_available']) is int
+                     and sample['n_pairs_available'] == available
+                     and count == min(available, SIMILARITY_EXTRA['n_sample']),
                      f'Invalid pair counts in fold {i}')
+            _require(type(sample['n_permutations']) is int
+                     and sample['n_permutations'] == PAIR_LABEL_SHUFFLES,
+                     f'Different number of label shuffles in fold {i}')
+            fitted = fold.get('training_view_widths', {})
             for name, rep in fold['reps'].items():
-                s01_rep(name, rep, axes, count)
+                # Training-dependent features can have a different width on every fold.
+                s01_rep(name, rep, axes, count, fitted.get(name, widths[name]))
         summary = s01._summarise(records, names, axes, paper3=True)
         _require(json.dumps(summary, sort_keys=True) == json.dumps(result['by_rep'], sort_keys=True),
                  'S01 summary differs from the fold scores')

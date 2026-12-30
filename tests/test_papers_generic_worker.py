@@ -331,3 +331,35 @@ def test_untimed_build_cannot_use_an_attempt_inside_setup_allowance(allocation, 
     assert worker.main(args) == 0
     assert calls == [('logd', 'reps', 'reps')]
     assert _unit(current, 'logd')['attempts'] == 1
+
+
+def test_array_worker_takes_no_attempt_when_time_left_is_unknown(allocation, monkeypatch, capsys):
+    from slurm_scripts import papers_install
+
+    current, args, calls, _ = allocation('logd')
+    monkeypatch.setenv('SLURM_ARRAY_JOB_ID', '91')
+    monkeypatch.setenv('SLURM_ARRAY_TASK_ID', '3')
+    monkeypatch.setattr(papers_install, 'head', lambda repo: 'b' * 40)
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: None)
+    assert worker.main(args) == 0
+    assert not calls
+    assert _unit(current, 'logd')['attempts'] == 0
+    assert 'remaining time' in capsys.readouterr().out
+
+
+def test_array_worker_keeps_conflicting_log_and_leaves_work_available(allocation, monkeypatch, capsys):
+    from experiments.papers import cache_history
+    from slurm_scripts import papers_install
+
+    current, args, calls, _ = allocation('logd')
+    monkeypatch.setenv('SLURM_ARRAY_JOB_ID', '91')
+    monkeypatch.setenv('SLURM_ARRAY_TASK_ID', '3')
+    monkeypatch.setattr(papers_install, 'head', lambda repo: 'b' * 40)
+    path = cache_history.array_log(current.root, 'arc', '101')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('Keep this record')
+    assert worker.main(args) == 1
+    assert path.read_text() == 'Keep this record'
+    assert not calls
+    assert _unit(current, 'logd')['attempts'] == 0
+    assert 'Keep the existing launch log' in capsys.readouterr().out

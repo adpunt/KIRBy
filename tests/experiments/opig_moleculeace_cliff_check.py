@@ -204,36 +204,168 @@ def read_target(path):
 # Scoring one target
 # ---------------------------------------------------------------------------
 
-def score_target(path, named_only=False, verbose=True):
-    if os.getenv('KIRBY_PAPER3') == '1' and os.getenv('KIRBY_PAPERS_RUN'):
+class FoldProgress:
+    """Preserve finished training folds when an interruption splits a target."""
+
+    def __init__(self, path, inputs, *, force=False):
+        from experiments.cliffs import pair_checkpoints as files
+
+        self.path = Path(path)
+        self.inputs = inputs
+        self.records = {}
+        self.rules = files._file(Path(cr.__file__))
+        self.implementation = files._file(Path(__file__))
+        self._check_path()
+        if not self.path.exists():
+            return
+        if force:
+            self.path.rename(self.path.with_name(f'{self.path.name}.prior-{time.time_ns()}'))
+            return
+        before = self.path.stat()
+        with self.path.open('rb') as stream:
+            for line in stream:
+                try:
+                    item = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not files.intact(item):
+                    continue
+                name, fold = item.get('target'), item.get('fold')
+                if (not isinstance(name, str) or name not in inputs
+                        or type(fold) is not int or fold not in range(5)
+                        or item.get('input') != inputs[name] or item.get('rules') != self.rules
+                        or item.get('implementation') != self.implementation
+                        or item.get('gap') != cr.GAP_COMPARISON):
+                    continue
+                try:
+                    self._check(item)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                self.records[name, fold] = item
+        after = self.path.stat()
+        if (not os.path.samestat(before, after) or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns):
+            raise ValueError('MoleculeACE fold results changed during the check')
+
+    def _check_path(self):
+        if self.path.is_symlink() or (self.path.exists() and (
+                not self.path.is_file() or self.path.stat().st_nlink != 1)):
+            raise ValueError(f'Expected a private MoleculeACE fold file at {self.path}')
+
+    @staticmethod
+    def _check(item):
+        from experiments.papers.paper3_results import check_benchmark_target
+        result = item['result']
+        if result['n_molecules'] != item['n_train']:
+            raise ValueError('Different training sample count for this MoleculeACE fold')
+        record = dict(target=item['target'], scope='per_fold', n_molecules=item['n_molecules'],
+                      per_fold=[result], rows=result['rows'])
+        check_benchmark_target(record, [item['fold']])
+
+    def request(self, name, fold, train, held):
+        from experiments.cliffs import pair_checkpoints as files
+        return dict(target=name, input=self.inputs[name], fold=fold, n_molecules=len(train) + len(held),
+                    n_train=len(train), training=files.digest(train.tolist()), held_out=files.digest(held.tolist()),
+                    rules=self.rules, implementation=self.implementation, gap=cr.GAP_COMPARISON)
+
+    def previous(self, request):
+        item = self.records.get((request['target'], request['fold']))
+        if item and all(item.get(k) == v for k, v in request.items()):
+            return item['result']
+        return None
+
+    def save(self, request, result, source):
+        from experiments.cliffs import pair_checkpoints as files
+        item = dict(request, result=result)
+        self._check(item)
+        if files._file(Path(source)) != item['input']:
+            raise ValueError(f'Changed MoleculeACE input while scoring {source}')
+        self._check_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        files.append(self.path, files.sealed(item))
+        self.records[item['target'], item['fold']] = item
+
+
+def score_target(path, named_only=False, verbose=True, *, progress=None):
+    papers = os.getenv('KIRBY_PAPER3') == '1' and bool(os.getenv('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.cliffs import pair_checkpoints as files
         from experiments.papers.check_moleculeace_files import read_source
+        source = files._file(Path(path))
         smiles, y, flags = read_source(Path(path))
         their_cliff, dropped = np.asarray(flags, dtype=bool), 0
     else:
         smiles, y, their_cliff, dropped = read_target(path)
     name = os.path.basename(path)[:-4]
+    whole = cr.CliffContext(y, smiles=smiles, dataset_name=name)
     if os.environ.get('KIRBY_PAPER3') != '1':
-        return _score_rows(name, smiles, y, their_cliff, dropped, named_only, verbose)
-    from rdkit import Chem
+        return _score_rows(whole, their_cliff, dropped, named_only, verbose)
     from experiments.similarity_metrics.build_moleculeace import scaffolds
     from experiments.cliffs.moleculeace_agreement import scaffold_folds
 
-    groups = scaffolds([Chem.MolFromSmiles(s) for s in smiles])
+    groups = scaffolds(whole.mols)
     folds = scaffold_folds({'scaffold': groups[:, None]}, y, groups)
+    checks = []
+    for fold, train, held in folds:
+        if papers and set(groups[train]).intersection(groups[held]):
+            raise ValueError(f'Shared scaffold in MoleculeACE training and held-out samples for {name} fold {fold}')
+        request = progress.request(name, fold, train, held) if progress is not None else None
+        saved = progress.previous(request) if progress is not None else None
+        checks.append((fold, train, request, saved))
+
+    # Each fingerprint depends on a single molecule. Keep the two ECFP4
+    # widths distinct. All pairs, cutoffs and label gaps are calculated in
+    # the training subset, including the percentile and nearest neighbor rules.
+    if not named_only and sum(saved is None for _, _, _, saved in checks) > 1:
+        for kind in ('ecfp4', 'maccs', 'rdkit'):
+            whole.bits(kind)
+        for kind in ('ecfp4', 'scaffold'):
+            whole.bits(kind, n_bits=1024)
     records = []
-    for fold, train, _ in folds:
-        result = _score_rows(name, [smiles[i] for i in train], y[train], their_cliff[train],
+    for fold, train, request, saved in checks:
+        if saved is not None:
+            records.append(saved)
+            print(f'  {name} training fold {fold} resumed', flush=True)
+            continue
+        result = _score_rows(cr.subset_context(whole, train), their_cliff[train],
                              dropped, named_only, verbose)
         result.update(scope='per_fold', fold=fold)
         for row in result['rows']:
             row.update(scope='per_fold', fold=fold, similarity_used_labels=False)
+        if progress is not None:
+            progress.save(request, result, path)
+            print(f'  {name} training fold {fold} saved', flush=True)
         records.append(result)
-    return dict(target=name, scope='per_fold', n_molecules=len(y), per_fold=records,
-                rows=[row for result in records for row in result['rows']])
+    target = dict(target=name, scope='per_fold', n_molecules=len(y), per_fold=records,
+                  rows=[row for result in records for row in result['rows']])
+    if not papers:
+        return target
+    if files._file(Path(path)) != source:
+        raise ValueError(f'Changed MoleculeACE input while scoring {name}')
+    # Equally sized scaffolds can be ordered differently on another machine.
+    # Keep the actual order with the scores, including folds read back above.
+    target['_moleculeace_input'] = source
+    target['fold_indices'] = [dict(fold=i, training_indices=train.tolist(), held_out_indices=held.tolist())
+                              for i, train, held in folds]
+    return files.sealed(target)
 
 
-def _score_rows(name, smiles, y, their_cliff, dropped, named_only, verbose):
-    ctx = cr.CliffContext(y, smiles=smiles, dataset_name=name)
+def _similarity_for_fold(ctx, name):
+    # cliff_sets accepts a callable and makes its own copy before applying
+    # the gap rule. Keep only one set of pairs while trying the gap rules.
+    pairs = cr.SIMILARITY_CRITERIA[name](ctx)
+
+    def criterion(current):
+        if current is not ctx:
+            raise ValueError('Different training molecules for this similarity criterion')
+        return pairs
+
+    criterion.label = name
+    return criterion
+
+
+def _score_rows(ctx, their_cliff, dropped, named_only, verbose):
+    name, smiles, y = ctx.dataset_name, ctx.smiles, ctx.labels
     available, excluded = cr.available_similarity_criteria(ctx)
 
     if named_only:
@@ -242,12 +374,15 @@ def _score_rows(name, smiles, y, their_cliff, dropped, named_only, verbose):
         wanted = {(s, g) for s in available for g in cr.GAP_CRITERIA}
 
     rows, errors = [], {}
+    criterion = None
     for s, g in sorted(wanted):
         if s not in available:
             errors[f'{s}__{g}'] = excluded.get(s, 'not available')
             continue
         try:
-            got = cr.cliff_sets(ctx, s, g)
+            if criterion is None or criterion.label != s:
+                criterion = _similarity_for_fold(ctx, s)
+            got = cr.cliff_sets(ctx, criterion, g)
         except Exception as exc:
             errors[f'{s}__{g}'] = f'{type(exc).__name__}: {exc}'
             continue
@@ -347,7 +482,9 @@ def pool(results):
                     'matthews_correlation_per_target_max': (
                         per[-1] if per else None),
                     'n_targets_with_a_correlation': len(per)})
-    out.sort(key=lambda r: (-(r['matthews_correlation_pooled'] or -2)))
+    # A correlation of zero is defined and ranks above a negative correlation.
+    out.sort(key=lambda r: (r['matthews_correlation_pooled'] is not None,
+                            r['matthews_correlation_pooled']), reverse=True)
     return out
 
 
@@ -398,13 +535,18 @@ def read_partial(path, identity, *, inputs=None, folds=None, count_only=False):
             if inputs is not None:
                 if target not in inputs or rec.get('_moleculeace_input') != inputs[target]:
                     continue
-                if not identity['named_only']:
-                    try:
+                # The restart marker belongs only to the progress file.
+                rec.pop('_identity')
+                try:
+                    if identity['named_only']:
+                        from experiments.papers.paper3_results import check_benchmark_indices
+                        check_benchmark_indices(rec)
+                    else:
                         check_benchmark_target(rec, folds)
-                    except ValueError as exc:
-                        if not count_only:
-                            print(f'  Ignoring incomplete comparison for {target}. {exc}', flush=True)
-                        continue
+                except ValueError as exc:
+                    if not count_only:
+                        print(f'  Ignoring incomplete comparison for {target}. {exc}', flush=True)
+                    continue
             done[target] = None if count_only else rec
     return done, separator
 
@@ -503,8 +645,15 @@ def main():
             print(f'  resuming: {len(done)} target(s) already finished in '
                   f'{partial}')
     elif args.force_rerun and os.path.exists(partial):
-        os.remove(partial)
+        if papers:
+            os.rename(partial, f'{partial}.prior-{time.time_ns()}')
+        else:
+            os.remove(partial)
 
+    scoring = {}
+    if papers and not args.named_only and len(folds) > 1:
+        scoring['progress'] = FoldProgress(args.output + '.folds.jsonl', inputs,
+                                           force=args.force_rerun)
     completed = len(done)
     if papers:
         print(f'MoleculeACE progress: {completed}/{len(paths)} targets saved', flush=True)
@@ -517,7 +666,7 @@ def main():
             print(f'  {target}: already done, read back', flush=True)
             continue
         try:
-            res = score_target(path, named_only=args.named_only)
+            res = score_target(path, named_only=args.named_only, **scoring)
             if papers and not args.named_only:
                 check_benchmark_target(res, folds)
         except Exception as exc:

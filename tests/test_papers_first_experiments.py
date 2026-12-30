@@ -1,4 +1,4 @@
-"""Exercise the ARC handoff with local stand-ins for all three commands."""
+"""Exercise the ARC preview and the independent experiments with local stand-ins."""
 import os
 from pathlib import Path
 import shutil
@@ -22,8 +22,8 @@ python3() {
         echo 'simulated interruption' >&2
         return 1
     fi
-    if [[ "$2" == tests/experiments/papers/ledger.py ]]; then
-        echo "Opened $5"
+    if [[ "$2" == tests/slurm_scripts/papers_first_experiments.py ]]; then
+        echo "Checked the selection"
         return
     fi
     echo 'Failed | ginkgo_hic | search_pruned | search_f0 (2 of 2 attempts, no automatic retry)'
@@ -45,22 +45,20 @@ python3() {
         (folder / 'RUN_SETTINGS.json').write_text('{}')
 
     def invoke(*options, fail_on='', isolated=check):
-        return subprocess.run(['bash', str(path), run.name, isolated.name, *options],
+        extra = [isolated.name] if isolated else []
+        return subprocess.run(['bash', str(path), run.name, *extra, *options],
                               cwd=tmp_path, env=dict(os.environ, FAIL_ON=fail_on),
                               text=True, capture_output=True, timeout=10)
 
     return repo, run, check, invoke
 
 
-def test_only_checked_experiments_and_short_report(checkout):
+def test_search_report_remains_read_only(checkout):
     repo, run, check, invoke = checkout
-    result = invoke('--apply')
+    result = invoke()
     assert result.returncode == 0, result.stderr
     calls = (repo / 'calls').read_text().splitlines()
-    ledger = f'-Bu tests/experiments/papers/ledger.py --run {run.resolve()}'
     assert calls == [
-        ledger + ' paper2-start --only c01 c04 --apply',
-        ledger + ' paper3-start --only s01 --apply',
         f'-Bu tests/slurm_scripts/papers_tonight.py --run {run.resolve()} --worker-repo '
         f'{repo.resolve()} --check {check.resolve()} --fast-uncapped --scores --track',
     ]
@@ -77,32 +75,50 @@ def test_only_checked_experiments_and_short_report(checkout):
     assert 'full result details' not in result.stdout
     report, = (run / 'logs').glob('first_experiments_*')
     full = report.read_text()
-    assert all(s in full for s in ('Opened paper2-start', 'Opened paper3-start',
-                                   'full result details', 'old diagnostic', 'TIMEOUT'))
+    assert all(s in full for s in ('full result details', 'old diagnostic', 'TIMEOUT'))
 
 
 def test_report_without_apply_and_invalid_arguments(checkout):
     repo, run, check, invoke = checkout
     assert invoke('--apply', isolated=run).returncode != 0
     assert invoke('--appyl').returncode != 0
+    assert invoke('--apply').returncode != 0
+    assert invoke('--only', isolated=None).returncode != 0
+    assert invoke('--apply', isolated=None).returncode != 0
     assert not (repo / 'calls').exists()
     assert invoke().returncode == 0
     call, = (repo / 'calls').read_text().splitlines()
     assert 'papers_tonight.py' in call and '--apply' not in call
 
 
-@pytest.mark.parametrize('failed,n_calls', [
-    ('paper2-start', 1), ('paper3-start', 2), ('papers_tonight.py', 3),
+@pytest.mark.parametrize('options', [
+    ('--only', 'c04'), ('--only', 's01', '--apply'),
+    ('--only', 'c04', 's01', 'opig_moleculeace_cliff_check', '--moleculeace-check', 'private example'),
+    ('--only', 'c04', 's01', '--apply'), ('--only', 'c01', '--apply'),
 ])
-def test_error_reaches_the_terminal_and_does_not_overwrite_the_first_report(checkout, failed, n_calls):
+def test_only_explicit_experiments_and_one_request(checkout, options):
     repo, run, _, invoke = checkout
-    result = invoke('--apply', fail_on=failed)
+    result = invoke(*options, isolated=None)
+    assert result.returncode == 0, result.stderr
+    assert 'Checked the selection' in result.stdout
+    assert (repo / 'calls').read_text().splitlines() == [
+        f'-Bu tests/slurm_scripts/papers_first_experiments.py --run {run.resolve()} ' + ' '.join(options)
+    ]
+
+
+@pytest.mark.parametrize('failed', ['papers_first_experiments.py', 'papers_tonight.py'])
+def test_error_reaches_the_terminal_and_does_not_overwrite_the_first_report(checkout, failed):
+    repo, run, check, invoke = checkout
+    independent = failed == 'papers_first_experiments.py'
+    args = ('--only', 'c04', 's01', '--apply') if independent else ()
+    isolated = None if independent else check
+    result = invoke(*args, isolated=isolated, fail_on=failed)
     assert result.returncode != 0 and 'simulated interruption' in result.stdout + result.stderr
-    assert len((repo / 'calls').read_text().splitlines()) == n_calls
+    assert len((repo / 'calls').read_text().splitlines()) == 1
     assert 'PRODUCTION_PREVIEW=' not in result.stdout
     first, = (run / 'logs').glob('first_experiments_*')
     before = first.read_bytes()
     assert b'simulated interruption' in before
-    assert invoke('--apply').returncode == 0
+    assert invoke(*args, isolated=isolated).returncode == 0
     assert len(list((run / 'logs').glob('first_experiments_*'))) == 2
     assert first.read_bytes() == before

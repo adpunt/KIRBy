@@ -32,7 +32,7 @@ def proposal(current, paper='paper3', *, only=None):
             or settings.get('worker_smoke') or settings.get('paper3_smoke')):
         raise ValueError('Expected the production Papers run')
     if settings.get('n_outer_folds') != 5 or settings.get('aug_conditions') != ['none']:
-        raise ValueError('Expected five outer folds without augmentation')
+        raise ValueError('Expected five outer folds with the original as the common starting point')
     why = ledger.search_settings_hold(settings, 'pruned')
     if why:
         raise ValueError(why)
@@ -193,6 +193,23 @@ def _noise_conditions(current):
               'even when the worker disables tuning. Check both against the fixed model settings.')
 
 
+def missing_methods(current, proposed, paper):
+    """Keep an older plan readable while protecting new production predictions."""
+    from experiments.papers import early_experiments, main_augmentation as aug
+    if early_experiments.chosen(proposed, paper):
+        return None
+    missing = [method for method in aug.METHODS if method not in aug.choices(proposed)]
+    if not missing:
+        return None
+    count = sum(bool(aug.donors(task)) for task in _tasks(current, paper))
+    if count:
+        return (f'Paper {paper[-1]} needs {" and ".join(missing)} Pruned searches '
+                f'on {count} prediction tasks with donors. Review enable_augmentation.py '
+                '--methods capped uncapped before opening the whole paper. '
+                'Independent experiments can still open separately with --only.')
+    return None
+
+
 def describe(current, proposed, paper='paper3'):
     """Separate missing original inputs from unfinished work and later settings."""
     current = search_start.preview_reader(current, proposed)
@@ -242,13 +259,7 @@ def describe(current, proposed, paper='paper3'):
         print(f'  {n} {reason}')
     print(f"Full comparisons | {comparisons['ok']} of {sum(comparisons.values())} recorded complete")
     from experiments.papers import full_winners
-    use_full = full_winners.enabled(proposed)
-    if use_full:
-        print('Hybrid predictions use full scores at each model’s best pruned budget. '
-              'Each prediction task waits for its own full comparisons.')
-    else:
-        print('Hybrid predictions use pruned scores. To use full scores, preview '
-              'search_start.py --steps full_check --use-full-winners before starting those experiments.')
+    print(full_winners.prediction_source(proposed))
     if ready:
         title = 'Eligible pruned searches by fold' if aug.choices(proposed) else 'Eligible pruned folds'
         print(title + ' | ' + ', '.join(ready))
@@ -282,8 +293,11 @@ def describe(current, proposed, paper='paper3'):
             details = ' | ' + ', '.join(keys) if paper == 'paper2' else ''
             print(f'  {task} | {len(keys)} eligible{details}')
     print('Counts describe ledger status only. Verify completed scores per prediction task.')
-    if use_full:
-        print(f'Open Paper {paper[-1]} with the existing choice of full winners. Other steps stay unchanged.')
+    missing = missing_methods(current, proposed, paper)
+    if missing:
+        print(missing)
+    elif full_winners.enabled(proposed):
+        print(f'Paper {paper[-1]} would keep the earlier Full winners. Check the prediction source before applying.')
     else:
         print(f'Select pruned and open Paper {paper[-1]}. All other steps and experiment settings stay unchanged.')
 
@@ -317,6 +331,9 @@ def start(root, *, apply=False, paper='paper3', only=None, moleculeace=None):
         if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
                 or proposal(current, paper, only=only) != proposed):
             raise ValueError('Plan or settings changed. Review the preview again.')
+        missing = missing_methods(current, proposed, paper)
+        if missing and json.loads(before) != proposed:
+            raise ValueError(missing)
         if moleculeace is not None:
             moleculeace_check.copy_inputs(current, *inputs)
             print('MoleculeACE | verified 30 private input files for production')

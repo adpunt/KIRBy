@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# Run from the production checkout after reviewing the independent results.
-# Opening the same experiments twice is safe. The report only previews searches.
-if [[ $# -lt 2 || $# -gt 3 || ( $# == 3 && "${3:-}" != --apply ) ]]; then
-    echo "Expected RUN CHECK [--apply]" >&2
+# RUN CHECK keeps the earlier search report. Opening work needs named experiments.
+print_first_experiment_usage() {
+    echo "Preview the search report with RUN CHECK, or check RUN --only c04 s01 [--apply]." >&2
+    echo "Name the experiments you reviewed. C01 requires its own name and result." >&2
+    echo "For MoleculeACE include opig_moleculeace_cliff_check and --moleculeace-check with the private directory." >&2
+    exit 2
+}
+[[ $# -ge 2 ]] || print_first_experiment_usage
+run=$(cd -- "$1" && pwd -P) || exit 2
+if [[ ! -f "$run/RUN_SETTINGS.json" || ! -d "$run/logs" || -L "$run/logs" ]]; then
+    echo "Check the production run." >&2
     exit 2
 fi
-run=$(cd -- "$1" && pwd -P) || exit 2
-check=$(cd -- "$2" && pwd -P) || exit 2
-if [[ ! -f "$run/RUN_SETTINGS.json" || ! -d "$run/logs" ||
-      ! -f "$check/RUN_SETTINGS.json" || "$run" -ef "$check" ]]; then
-    echo "Check the production run and the separate hERG Ki directory." >&2
-    exit 2
+shift
+if [[ "$1" == --only ]]; then
+    [[ $# -ge 2 ]] || print_first_experiment_usage
+else
+    [[ $# == 1 && "$1" != -* ]] || print_first_experiment_usage
+    check=$(cd -- "$1" && pwd -P) || exit 2
+    if [[ ! -f "$check/RUN_SETTINGS.json" || "$run" -ef "$check" ]]; then
+        echo "Check the separate search directory." >&2
+        exit 2
+    fi
 fi
 cd "$(dirname "$0")/../.." || exit 1
 export KIRBY_SKIP_INSTALLS=1
@@ -20,15 +31,10 @@ set -o pipefail
 report=$(mktemp "$run/logs/first_experiments_XXXXXXXX") || exit 1
 echo "Full report $report"
 
-if [[ "${3:-}" == --apply ]]; then
-    ledger=tests/experiments/papers/ledger.py
-    {
-        python3 -Bu "$ledger" --run "$run" paper2-start --only c01 c04 --apply &&
-        python3 -Bu "$ledger" --run "$run" paper3-start --only s01 --apply
-    } 2>&1 | tee -a "$report" || {
-        echo "Opening stopped. Check which experiments opened above. No jobs submitted." >&2
-        exit 1
-    }
+if [[ "$1" == --only ]]; then
+    python3 -Bu tests/slurm_scripts/papers_first_experiments.py --run "$run" "$@" 2>&1 |
+        tee -a "$report"
+    exit $?
 fi
 
 # Show each affected task. Keep the known errors from all 15 antibody folds

@@ -52,8 +52,38 @@ def c16_exclusions(budgets, available):
             for b in budgets if b >= available}
 
 
-def check_loaded(result, key, data, n):
+def _check_direct(result, key, data, n, seed):
+    from kirby.find_best_hybrid import nested_cv_outer_folds
+
+    if key == 'c01':
+        from experiments.complexity.c01_rep_characterization import OUTER_SEED
+        seed = OUTER_SEED
+    summary = result['_meta'] if key == 'c01' else result
+    names = summary['representations']
+    inputs = training_views.prepare(data, {name: data['reps'][name] for name in names})
+    folds = nested_cv_outer_folds(inputs, data['labels'], data['groups'], n, int(seed), data['task_type'])
+    training_views.check_direct_inputs(summary.get('direct_inputs'), inputs, folds, data, key)
+    fitted = training_views.RULES.keys() & inputs.keys()
+    if not fitted:
+        return
+    for i, (train, _) in enumerate(folds):
+        current = training_views.for_fold(inputs, train)
+        if key == 'c01':
+            for name in fitted:
+                record = result[name]['profiles_by_fold'][i]
+                evidence = training_views.fold_details({name: current[name]})
+                if any(record.get(k) != v for k, v in evidence.items()):
+                    raise ValueError(f'Different training features for {key} {name} fold {i}')
+        else:
+            record = result['per_fold'][i]
+            if any(record.get(k) != v for k, v in training_views.fold_details(current).items()):
+                raise ValueError(f'Different training features for {key} fold {i}')
+
+
+def check_loaded(result, key, data, n, *, seed=42):
     """On resume compare with the current inputs even for measurement-level searches."""
+    if key in ('c01', 'c04'):
+        return _check_direct(result, key, data, n, seed)
     if key not in EXPERIMENTS or not training_views.RULES.keys() & data['reps'].keys():
         return
     from kirby.find_best_hybrid import nested_cv_outer_folds

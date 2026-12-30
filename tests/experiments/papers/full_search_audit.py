@@ -117,6 +117,7 @@ def _read(db, name, searches, issues, *, method='none'):
     identity = None
     expected, seen, best, inner = {}, {}, {}, set()
     observed = {key: set() for key in searches}
+    finite_budgets = {key: set() for key in searches}
     choose = min if require(name).lower_is_better else max
     for row in db.execute(query):
         key = row['tier'], row['objective']
@@ -156,6 +157,7 @@ def _read(db, name, searches, issues, *, method='none'):
         except (ValueError, TypeError, OverflowError):
             issues.add(f'{title} inconsistent metric, inner scores, mean, spread or missing blueprint')
             continue
+        finite_budgets[key].add((model, cfg[2]))
         if title == 'general':
             score = row['score_mean']
             best[model] = choose(best.get(model, score), score)
@@ -165,6 +167,23 @@ def _read(db, name, searches, issues, *, method='none'):
         issues.add(f'check inner fold counts {sorted(inner)}')
     saved = dict(labels_hash=identity[0], groups_hash=identity[1], widths=dict(reps),
                  inner_folds=next(iter(inner)) if len(inner) == 1 else None)
+    from kirby import _undefined_spearman
+    for record, evidence in _undefined_spearman.read(db, inner_folds=saved['inner_folds']):
+        key = record['tier'], record['objective']
+        if (key not in searches or searches[key][1] != record['metric']
+                or any(record[k] != v for k, v in constants.items())
+                or (record['labels_hash'], record['groups_hash'], record['rep_pool']) != identity
+                or evidence['phase'] != 'all'):
+            issues.add('unexpected search settings for undefined Spearman')
+            continue
+        cfg = (record['model'], record['allocation_method'], int(record['budget']),
+               record['importance_method'], record['internal_evaluator'],
+               int(record['rep_count']) if record['rep_count'] else None)
+        if cfg in seen[key]:
+            issues.add('duplicate configuration with undefined Spearman')
+        if (cfg[0], cfg[2]) not in finite_budgets[key]:
+            issues.add('missing required score alongside undefined Spearman')
+        seen[key].add(cfg)
     counts = []
     for key, (title, _, plan) in searches.items():
         if observed[key] != set(plan['models']):

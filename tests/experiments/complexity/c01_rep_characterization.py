@@ -50,11 +50,11 @@ RESULT_VERSION = '2026-10-05-aligned'
 OUTER_SEED = 42
 
 
-def _fit_checkpoint(data, config, output_dir, dataset_name, metric, lower):
+def _fit_checkpoint(data, config, output_dir, dataset_name, metric, lower, *, force_rerun=False):
     """One completed fit can survive an interruption in the next fit."""
     if not os.environ.get('KIRBY_PAPERS_RUN'):
         return None
-    from experiments._checkpoint import Checkpoint, experiment_sidecar, run_identity
+    from experiments._checkpoint import experiment_checkpoint, run_identity
     from experiments.papers.search_inputs import digest
 
     experiment = 'c01_rep_characterization'
@@ -63,7 +63,7 @@ def _fit_checkpoint(data, config, output_dir, dataset_name, metric, lower):
         seed=OUTER_SEED, task_type=data['task_type'], metric=metric,
         lower_is_better=bool(lower), labels=digest(data['labels']),
         groups=digest(data['groups']) if data['groups'] is not None else None)
-    return Checkpoint(experiment_sidecar(output_dir, experiment, dataset_name), identity)
+    return experiment_checkpoint(output_dir, experiment, dataset_name, identity, force_rerun=force_rerun)
 
 
 def _valid_fit(record, expected):
@@ -127,7 +127,7 @@ def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn, *,
                        fold=fold_i, training=digest(train_idx), held_out=digest(val_idx))
             if checkpoint.done(**key):
                 try:
-                    saved = checkpoint.get(**key)
+                    saved = checkpoint.get_verified(**key)
                 except (KeyError, TypeError, AttributeError, IndexError, ValueError, OverflowError):
                     saved = None
                 if _valid_fit(saved, dimensions):
@@ -146,7 +146,7 @@ def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn, *,
         if checkpoint is not None:
             if not _valid_fit(record, dimensions):
                 raise ValueError(f'Invalid c01 fit for {view} {model_name} fold {fold_i}')
-            if not checkpoint.put(record, **key):
+            if not checkpoint.put_verified(record, **key):
                 raise OSError(f'Could not save c01 fit for {view} {model_name} fold {fold_i}')
             print(f"    c01 {view} {model_name} fold {fold_i} saved", flush=True)
         out.append(record)
@@ -255,7 +255,7 @@ def _profile_for_view(X, labels, view, checkpoint, view_hash):
     key = dict(view=view, matrix=view_hash, kind='profile')
     if checkpoint.done(**key):
         try:
-            profile = checkpoint.get(**key)
+            profile = checkpoint.get_verified(**key)
             if (valid_profile(profile, X.shape[1], X.shape[0])
                     and profile['mutual_info'] is not None
                     and profile['mutual_info_n_components_summed'] > 0):
@@ -265,7 +265,7 @@ def _profile_for_view(X, labels, view, checkpoint, view_hash):
             pass
     profile = _view_profile(X, labels)
     if profile.get('mutual_info') is not None and np.isfinite(profile['mutual_info']):
-        if not checkpoint.put(profile, **key):
+        if not checkpoint.put_verified(profile, **key):
             raise OSError(f'Could not save c01 view statistics for {view}')
     return profile
 
@@ -359,11 +359,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         }
     }
 
-    checkpoint = _fit_checkpoint(data, config, output_dir, dataset_name, metric_name, lower_is_better)
     from experiments.papers import training_views
     from experiments.papers.search_inputs import digest
     if os.environ.get('KIRBY_PAPERS_RUN'):
         reps = training_views.prepare(data, reps)
+        results['_meta']['direct_inputs'] = training_views.experiment_inputs(
+            dataset_name, 'c01', reps, folds, data)
+    checkpoint = _fit_checkpoint(data, config, output_dir, dataset_name, metric_name,
+                                 lower_is_better, force_rerun=kwargs.get('force_rerun'))
     for rep_name, X in reps.items():
         print(f"\n  {rep_name} (dim={X.shape[1]}):")
         view_hash = fitted_views = None
@@ -380,7 +383,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             rep_result = dict(profiles_by_fold=profiles)
         else:
             if checkpoint is not None:
-                view_hash = digest(X)
+                view_hash = results['_meta']['direct_inputs']['views_sha256'][rep_name]
             rep_result = _profile_for_view(X, labels, rep_name, checkpoint, view_hash)
         rep_result['baselines'] = {}
         scores_str = []

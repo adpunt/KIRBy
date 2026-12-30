@@ -73,9 +73,10 @@ def test_capped_and_uncapped_ignore_outer_test_labels_when_features_are_added(tm
     views = {name: rng.normal(size=(80, 12)) for name in ('first', 'second')}
     extra = {name: rng.normal(size=(80, 3)) for name in aug.donors(task)}
     labels = next(iter(extra.values()))[:, 0].copy()
-    grid = dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
-                importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
-                rep_counts=[None])
+    grid = check.added_grid()
+    assert grid == dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
+                        importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
+                        rep_counts=[None])
 
     def fits(folder, y):
         data = dict(reps=views, labels=y, groups=np.repeat(np.arange(40), 2), augmentations=extra)
@@ -85,13 +86,14 @@ def test_capped_and_uncapped_ignore_outer_test_labels_when_features_are_added(tm
             cache = folder / method
             cache.mkdir(parents=True)
             monkeypatch.setenv('KIRBY_CACHE_DIR', str(cache))
-            result = check.fit(task, 'svm', grid, data, train, held, saved, method, cache)
+            result = check.fit(task, 'svm', grid, data, train, held, saved, method, cache, verify_selection=True)
+            assert result['feature_signature'] and result['selection_sha256']
             assert result['added'] > 0 and result['metric'] == 'rmse'
             if method == 'capped':
                 assert result['features'] <= result['budget']
             else:
                 assert result['features'] > result['budget']
-            assert check.fit(task, 'svm', grid, data, train, held, saved, method, cache) == result
+            assert check.fit(task, 'svm', grid, data, train, held, saved, method, cache, verify_selection=True) == result
             scores[method] = {k: result[k] for k in ('features', 'added', 'admission_scores', 'score')}
         return scores
 
@@ -120,3 +122,39 @@ def test_resume_checks_code_before_reading_scores(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='without links'):
         with check._session(tmp_path, tmp_path, True):
             pytest.fail('Unsafe link')
+
+
+def test_private_augmentation_sources_survive_a_change_of_allocation(tmp_path, monkeypatch):
+    import hashlib
+
+    marker = tmp_path / '.kirby-augmentation.json'
+    source = tmp_path / 'src' / 'example.py'
+    source.parent.mkdir()
+    source.write_text('value = 1')
+    setup = tmp_path / 'setup.sh'
+    setup.write_text('true')
+    hashes = {p.relative_to(tmp_path).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in (setup, source)}
+    marker.write_text(json.dumps(hashes, sort_keys=True))
+    monkeypatch.setattr(check.subprocess, 'check_output', lambda *a, **kw: pytest.fail('No Git here'))
+    first = check._revision(tmp_path, [source])
+    assert first == 'files-' + check._digest(hashes)
+    assert check._revision(tmp_path, [source]) == first
+    extra = tmp_path / 'new.py'
+    extra.write_text('value = 3')
+    with pytest.raises(ValueError, match='private'):
+        check._revision(tmp_path, [source])
+    extra.unlink()
+    setup.write_text('false')
+    with pytest.raises(ValueError, match='private'):
+        check._revision(tmp_path, [source])
+    setup.write_text('true')
+    with pytest.raises(ValueError, match='private'):
+        check._revision(tmp_path, [extra])
+    source.write_text('value = 2')
+    with pytest.raises(ValueError, match='private'):
+        check._revision(tmp_path, [source])
+    source.unlink()
+    source.symlink_to(setup)
+    with pytest.raises(ValueError, match='private'):
+        check._revision(tmp_path, [source])

@@ -303,6 +303,56 @@ def check_benchmark_target(target, folds):
         raise ValueError(f'Incomplete MoleculeACE target. {exc}') from exc
 
 
+def _opig_cutoffs(mad):
+    """Cutoffs determined by the rule or the training fold's label deviation."""
+    from experiments.noise import cliff_rules as cr
+
+    return {
+        'absolute_1': cr.MOLECULEACE_GAP_LOG_UNITS,
+        'absolute_2': cr.ABSOLUTE_LOG_UNITS,
+        'absolute_2_half_cliffs_dropped': cr.HALF_CLIFF_BAND[1],
+        'kramer_noise_floor': cr.KRAMER_NOISE_FLOOR_PKI,
+        'mad_1x': mad, 'mad_2x': cr.MAD_MULTIPLE * mad, 'mad_3x': 3 * mad,
+    }
+
+
+def _opig_details(fold):
+    """Check the reported cutoffs and any copies of the scores in the summary."""
+    from experiments.noise import cliff_rules as cr
+
+    where = f"{fold['target']} fold {fold['fold']}"
+    n = fold['n_molecules']
+
+    def percentage(record, field, count):
+        if field in record:
+            _require(_finite(record[field]) and math.isclose(record[field], 100. * count / n),
+                     f'Inconsistent {field} for {where}')
+
+    percentage(fold, 'pct_cliff_molecules_moleculeace', fold['n_cliff_molecules_moleculeace'])
+    cutoffs = _opig_cutoffs(fold['label_median_absolute_deviation'])
+    scores = {}
+    for r in fold['rows']:
+        gap, cutoff = r['gap'], r['gap_cutoff_label_units']
+        # Only the solved cutoff depends on which pairs are similar. The
+        # percentile and mean use all label differences in this training fold.
+        if gap != 'solved_target_15pct':
+            _require(cutoff == cutoffs.setdefault(gap, cutoff),
+                     f'Inconsistent {gap} cutoff for {where}')
+        percentage(r, 'pct_cliff_molecules_ours', r['n_ours'])
+        scores[r['similarity'], gap] = r
+    if 'named_rules' in fold:
+        named = fold['named_rules']
+        _require(isinstance(named, dict) and named.keys() == cr.RULES.keys(),
+                 f'Incomplete named rules for {where}')
+        for name, key in cr.RULES.items():
+            reported = named[name]
+            if key in scores:
+                _require(reported == scores[key], f'Inconsistent {name} result for {where}')
+            else:
+                _require(isinstance(reported, dict) and set(reported) == {'unavailable'}
+                         and reported['unavailable'], f'Unexpected {name} result for {where}')
+
+
 def _opig(target, folds):
     from experiments.noise import cliff_rules as cr
 
@@ -318,19 +368,36 @@ def _opig(target, folds):
     for v in target['per_fold']:
         n, positives = v['n_molecules'], v['n_cliff_molecules_moleculeace']
         _require(v['target'] == target['target'] and v['scope'] == 'per_fold' and not v['errors']
-                 and type(positives) is int and type(n) is int and not v.get('n_rows_dropped_unparseable_label')
+                 and type(v['fold']) is int and type(positives) is int and type(n) is int
+                 and type(v.get('n_rows_dropped_unparseable_label', 0)) is int
+                 and v.get('n_rows_dropped_unparseable_label', 0) == 0
+                 and type(v['n_unique_smiles']) is int and 0 < v['n_unique_smiles'] <= n
+                 and _finite(v['label_median_absolute_deviation']) and v['label_median_absolute_deviation'] >= 0
                  and 0 <= positives <= n and 0 < n < target['n_molecules'], 'Invalid MoleculeACE fold')
         _require(Counter((r['similarity'], r['gap']) for r in v['rows']) == Counter(expected),
                  f"Missing or duplicate cliff definitions for {target['target']}")
+        similar_by_rule = {}
         for r in v['rows']:
             tp, fp, fn, tn = (r[k] for k in ('both', 'ours_only', 'theirs_only', 'neither'))
-            _require(r['fold'] == v['fold'] and r['scope'] == 'per_fold'
+            _require(type(r['fold']) is int and r['fold'] == v['fold'] and r['scope'] == 'per_fold'
+                     and all(type(r[k]) is int for k in
+                             ('n_ours', 'n_theirs', 'n_cliff_molecules_ours', 'n_molecules'))
                      and r['similarity_used_labels'] is False and not r.get('error')
                      and all(type(k) is int and k >= 0 for k in (tp, fp, fn, tn))
                      and tp + fp + fn + tn == r['n_molecules'] == n
                      and tp + fn == positives == r['n_theirs']
                      and tp + fp == r['n_cliff_molecules_ours'] == r['n_ours'],
                      f"Inconsistent cliff classes for {target['target']}")
+            # The same similarity rule supplies pairs to every gap criterion.
+            # Each cliff pair flags both its molecules, with no self pairs.
+            pairs, similar, flagged = r['n_cliff_pairs_ours'], r['n_similar_pairs'], r['n_ours']
+            _require(type(pairs) is int and type(similar) is int
+                     and 0 <= pairs <= similar <= n * (n - 1) // 2
+                     and flagged <= 2 * pairs <= flagged * (flagged - 1)
+                     and similar_by_rule.setdefault(r['similarity'], similar) == similar,
+                     f"Inconsistent molecule or pair counts for {target['target']} fold {v['fold']}")
+            _require(_finite(r['gap_cutoff_label_units']) and r['gap_cutoff_label_units'] >= 0,
+                     f"Invalid gap cutoff for {target['target']} fold {v['fold']}")
             denominator = math.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
             expected_scores = {
                 'matthews_correlation': (tp * tn - fp * fn) / denominator if denominator else None,
@@ -341,8 +408,37 @@ def _opig(target, folds):
                 _require(key in r and (r[key] is None if expected_score is None else
                          type(r[key]) in (float, int) and math.isclose(r[key], expected_score)),
                          f"Missing or inconsistent {key} for {target['target']} fold {v['fold']}")
+        _opig_details(v)
     _require(target['rows'] == [r for f in target['per_fold'] for r in f['rows']],
              'Incomplete MoleculeACE summary')
+    check_benchmark_indices(target)
+
+
+def check_benchmark_indices(target):
+    """Keep old results readable. New comparisons bind the ordered samples to their scores."""
+    from experiments.cliffs import pair_checkpoints
+
+    if 'fold_indices' not in target and '_sha256' not in target:
+        return
+    indices = target.get('fold_indices')
+    _require(isinstance(indices, list) and indices and isinstance(target.get('per_fold'), list)
+             and len(indices) == len(target['per_fold'])
+             and target.get('_moleculeace_input') and pair_checkpoints.intact(target),
+             'Missing or changed MoleculeACE fold indices or scores')
+    n = target['n_molecules']
+    held_out = set()
+    for split, result in zip(indices, target['per_fold']):
+        _require(isinstance(split, dict) and type(split.get('fold')) is int
+                 and split['fold'] == result['fold'], 'Wrong MoleculeACE fold index')
+        train, held = split.get('training_indices'), split.get('held_out_indices')
+        _require(isinstance(train, list) and isinstance(held, list)
+                 and len(train) == result['n_molecules'] and len(train) + len(held) == n
+                 and all(type(i) is int and 0 <= i < n for part in (train, held) for i in part)
+                 and len(set(train).union(held)) == n and held_out.isdisjoint(held),
+                 f"Invalid MoleculeACE indices for {target['target']} fold {split['fold']}")
+        held_out.update(held)
+    if len(indices) > 1:
+        _require(len(held_out) == n, 'Incomplete MoleculeACE held-out indices')
 
 
 def moleculeace_views(stored):
@@ -613,7 +709,9 @@ def check_s01(task, result, *, data=None, splits=None):
     _require(isinstance(records, list) and records, f'Missing S01 folds for {task}')
     if data is not None:
         _require(len(records) == len(splits), f'Incomplete S01 folds for {task}')
-        prepared = training_views.prepare(data, data['reps'])
+        _require(names <= data['reps'].keys(), f'Incomplete S01 representations for {task}')
+        prepared = training_views.prepare(data, {k: data['reps'][k] for k in names})
+        training_views.check_direct_inputs(result.get('direct_inputs'), prepared, splits, data, f'{task} S01')
     for i, record in enumerate(records):
         why = f'{task} S01 fold {i}'
         _require(isinstance(record, dict) and record.get('fold') == i

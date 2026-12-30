@@ -184,6 +184,35 @@ def pruning_revisions(path, name, method='none'):
     return tuple(revisions)
 
 
+def _pruned_undefined(db, tier, objective, metric, constants, grid, widths, seen, inner_folds):
+    """Account for unrankable fits without satisfying any required score."""
+    from experiments.papers import saved_search
+    from kirby import _undefined_spearman
+    from kirby.find_best_hybrid import DEFAULT_PRUNING_SCHEDULE
+    from kirby.result_cache import canon
+
+    criteria = dict(tier=tier, objective=objective, aug_strategy=constants['aug_strategy'],
+                    rep_subset='all', tune='')
+    early, late = set(), set()
+    records = {}
+    allowed = None
+    for record, evidence in _undefined_spearman.read(
+            db, criteria, inner_folds=inner_folds,
+            vote_folds=min(inner_folds, DEFAULT_PRUNING_SCHEDULE['vote_folds'])):
+        if allowed is None:
+            allowed = {('all', a, canon(b), i, model, ev, canon(n))
+                       for model in grid['models']
+                       for a, b, i, ev, n in saved_search._order(grid, widths, model)}
+        key = tuple(record[k] for k in ('rep_subset', 'allocation_method', 'budget',
+                                        'importance_method', 'model', 'internal_evaluator', 'rep_count'))
+        if (record['metric'] != metric or key not in allowed or key in seen or key in records
+                or any(record[k] != v for k, v in constants.items())):
+            raise ValueError(f'Unexpected or conflicting undefined Spearman for {key}')
+        (early if evidence['phase'] == 'pruning' else late).add(key)
+        records[key] = {k: val for k, val in evidence.items() if k != 'time_seconds'}
+    return early, late, records
+
+
 def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     """Check every surviving configuration without opening any saved models."""
     from experiments.papers import full_search_audit as full, saved_search
@@ -236,7 +265,12 @@ def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     # scores, including on resume and when no settings were dropped.
     report = _pruning_path(path, tier, saved['condition'], method)
     before, info = _checked_pruning_record(report, title)
-    if (info.get('configs_before') != len(allowed)
+    early, late, _ = _pruned_undefined(
+        db, tier, objective, metric, constants, grid, widths, seen, saved['inner_folds'])
+    seen.update(late)
+    if (info.get('undefined_spearman', 0) != len(early)
+            or info.get('undefined_sha256') != (_pruned_keys_sha256(early) if early else None)
+            or info.get('configs_before') != len(allowed)
             or info.get('configs_after') != len(seen)
             or info.get('survivors_sha256') != _pruned_keys_sha256(seen)
             or before != _stamp(report)):
@@ -425,6 +459,14 @@ def _check_excluded_searches(db, task, source, reps):
                 raise ValueError(f'{title} search {key} has invalid scores or blueprint. {exc}') from exc
             if count != len(source.scores[0].folds):
                 raise ValueError(f'{title} search {key} covers {count} inner folds')
+        from kirby import _undefined_spearman
+        for record, evidence in _undefined_spearman.read(
+                db, where, inner_folds=len(source.scores[0].folds)):
+            key = tuple(record[field] for field in (
+                'model', 'allocation_method', 'budget', 'importance_method', 'internal_evaluator', 'rep_count'))
+            if key not in missing or evidence['phase'] != 'all':
+                raise ValueError(f'{title} search has a conflicting undefined configuration {key}')
+            missing.remove(key)
         if missing:
             raise ValueError(f'{title} search has {len(missing)} missing configurations')
 
@@ -471,7 +513,7 @@ def complete_general(settings, task, step, key):
     if (not names or set(dict(reps)) != names or len(reps) != len(names)
             or any(type(width) is not int or width <= 0 for _, width in reps)):
         raise ValueError('Search views differ from the plan')
-    saved_search._check_grid(source, grid, reps, path)
+    saved_search._check_grid(source, grid, reps, path, task=task)
     # Read the scores and lengths without unpickling stored networks.
     records = defaultdict(list)
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
@@ -592,13 +634,92 @@ def _verify_plan(current, tasks, settings, errors, *, allow_earlier_cliffs=False
                 errors.append(f"{name} {step} unexpected {_count(len(extra), 'unit')} including {', '.join(extra[:5])}")
 
 
-def checked_result(current, name, step, key):
+def _early_inputs(result, key, names, folds):
+    """Keep repeated measurements for C01, C04 and S01, including hERG IC50."""
+    info = result['_meta'] if key == 'c01' else result
+    saved = info['direct_inputs']
+    source = result['input_fingerprint']
+    if (any(saved[field] != source[field] for field in ('labels_hash', 'groups_hash'))
+            or type(source['n_samples']) is not int or source['n_samples'] <= 0
+            or len(saved['splits']) != folds):
+        raise ValueError('Missing or conflicting input records')
+    fixed = {k: saved[k] for k in ('labels_sha256', 'groups_sha256', 'views_sha256',
+                                   'labels_hash', 'groups_hash')}
+    fixed['n_samples'] = source['n_samples']
+    learned = {}
+    for name in names:
+        if key == 'c01':
+            entries = result[name]['profiles_by_fold']
+        elif key == 'c04':
+            entries = result['per_fold']
+        else:
+            entries = result['folds']
+        if len(entries) != folds:
+            raise ValueError('Incomplete training features')
+        for i, entry in enumerate(entries):
+            size = entry['reps'][name]['dim'] if key == 's01' else entry['training_view_widths'][name]
+            learned[i, name] = entry['training_views'][name], size
+    return fixed, saved['splits'], learned
+
+
+def _compare_early(current, name, key, result):
+    """Compare completed experiments during reporting without delaying their workers."""
+    from experiments.papers import augmentation, full_check, training_views
+
+    if current.state is None:
+        current.load()
+    row = current.row(name)
+    settings = current.settings(False)
+    names = training_views.RULES.keys() & set(augmentation.views_for(name)['general'])
+
+    def count(exp):
+        return 1 if exp == 's01' and settings.get('paper3_smoke') else settings['n_outer_folds']
+
+    for other, step in (('c01', 'paper2'), ('c04', 'paper2'), ('s01', 'paper3')):
+        stage = current.stage_of(row, step)
+        if key == other or not stage or stage['units'].get(other, {}).get('status') != 'ok':
+            continue
+        error = f'Check {name} inputs for {key} and {other}'
+        path = P.result_file(current.root, step, name, other)
+        full_check._plain(current.root, path)
+        before = _stamp(path)
+        saved = json.loads(path.read_text())
+        if (not isinstance(saved, dict) or before != _stamp(path)
+                or saved.get('result_status') not in (None, 'ok') or saved.get('skipped')):
+            raise ValueError(f'{error}. Invalid or changed result in {path}')
+        try:
+            task = saved.get('prediction_task') or saved.get('dataset') or (saved.get('meta') or {}).get('dataset')
+            if task != name:
+                raise ValueError(f'Expected {name} in {path}')
+            left, first, learned = _early_inputs(result, key, names, count(key))
+            right, second, other_learned = _early_inputs(saved, other, names, count(other))
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'{error}. {exc}') from exc
+        mismatch = [field for field in left if left[field] != right[field]]
+        if mismatch:
+            raise ValueError(f'{error}. Different {", ".join(mismatch)}')
+        # A Paper 3 smoke check covers only the first fold.
+        for i, (one, two) in enumerate(zip(first, second)):
+            if one != two:
+                raise ValueError(f'{error}. Different training or held-out samples on fold {i}')
+            for view in names:
+                if learned[i, view] != other_learned[i, view]:
+                    raise ValueError(f'{error}. Different training features for {view} on fold {i}')
+
+
+def checked_result(current, name, step, key, *, report_skipped=False):
     """Read the exact result accepted by the audit before reporting scores."""
     path = P.result_file(current.root, step, name, key)
     before = _stamp(path)
     result = current.read_result(path, name, step, key)
-    if result.get('result_status') not in (None, 'ok') or result.get('skipped'):
+    skipped = result.get('skipped') or result.get('result_status') == 'skipped'
+    if skipped:
+        if not report_skipped:
+            raise ValueError('Saved result disagrees with ledger status ok')
+    elif result.get('result_status') not in (None, 'ok'):
         raise ValueError('Saved result disagrees with ledger status ok')
+    elif (step, key) in (('paper2', 'c01'), ('paper2', 'c04'), ('paper3', 's01')):
+        _compare_early(current, name, key, result)
     if before != _stamp(path):
         raise ValueError('Result changed during verification')
     return result

@@ -241,8 +241,12 @@ def combine(sources):
                              top_budgets=sorted(int(b) for b, v in budgets.items() if v['score'] == best))
     identity = [(k, v['source_sha256'], v['input_record']) for k, v in sources.items()]
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
-    return dict(original, models=models, source_sha256=digest,
-                conditions={m: s['input_record'] for m, s in sources.items()})
+    combined = dict(original, models=models, source_sha256=digest,
+                    conditions={m: s['input_record'] for m, s in sources.items()})
+    undefined = {m: s['undefined_spearman'][m] for m, s in sources.items() if 'undefined_spearman' in s}
+    if undefined:
+        combined['undefined_spearman'] = undefined
+    return combined
 
 
 def run(root, settings, inputs_record, data, train, started):

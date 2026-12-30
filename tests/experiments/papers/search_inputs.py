@@ -236,7 +236,19 @@ def resume_hold(settings, task, search, fold, *, method='none'):
     return None
 
 
-def _compare_task_inputs(settings, search, actual):
+def outer_split_hashes(task, folds, count):
+    if len(folds) != count:
+        raise ValueError(f'Check the number of outer folds for {task}')
+    return [(digest(train), digest(test)) for train, test in folds]
+
+
+def check_outer_fold(task, search, fold, saved, splits):
+    if splits is not None and (saved['train_sha256'], saved['heldout_sha256']) != splits[fold]:
+        raise ValueError(f'{task} {search} fold {fold} used different training or held-out samples. '
+                         'Check the complete set of outer folds before starting another search.')
+
+
+def _compare_task_inputs(settings, search, actual, splits):
     """Reject changed task data before another fold or search spends hours fitting."""
     from experiments.papers import plan
 
@@ -251,10 +263,10 @@ def _compare_task_inputs(settings, search, actual):
         for other_method in methods:
             if not (aug.cache(settings, other, other_method) / 'papers_inputs').is_dir():
                 continue
-            _compare_folds(settings, search, actual, method, other, other_method)
+            _compare_folds(settings, search, actual, method, other, other_method, splits)
 
 
-def _compare_folds(settings, search, actual, method, other, other_method):
+def _compare_folds(settings, search, actual, method, other, other_method, splits):
     task = actual['task']
     for fold in range(settings['n_outer_folds']):
         if other == search and method == other_method and fold == actual['fold']:
@@ -265,6 +277,7 @@ def _compare_folds(settings, search, actual, method, other, other_method):
         prior, _ = _saved(settings, task, other, fold, other_method)
         if prior is None:
             raise ValueError(f'Search inputs disappeared at {path}')
+        check_outer_fold(task, other, fold, prior, splits)
         if (search == other and fold == actual['fold']
                 and aug.original_inputs(actual) != aug.original_inputs(prior)):
             raise ValueError(f'{task} fold {fold} differs across augmentation conditions')
@@ -294,10 +307,11 @@ def _compare_folds(settings, search, actual, method, other, other_method):
                              f'fold {fold} in {", ".join(wrong)}. Check the original inputs.')
 
 
-def begin(root, details):
+def begin(root, details, *, outer_folds=None):
     """Bind a fresh search to the exact inputs before the first fit or any cache reuse."""
-    from experiments.papers import ledger
+    from experiments.papers import ledger, training_views
     settings = ledger.read_settings(root)
+    current = ledger.PapersLedger(root)
     task, fold = details['task'], details['fold']
     search = ('reps_excluded' if details.get('excluded') else
               'fast' if details.get('space') == 'fast' else 'pruned')
@@ -312,6 +326,13 @@ def begin(root, details):
     payload = json.dumps(details, sort_keys=True, separators=(',', ':'), allow_nan=False)
     actual = json.loads(payload)
     _validate(actual, settings, task, search, fold, path, method)
+    # The worker has all five splits. Check earlier folds against their own
+    # indices even when the groups and the sizes of all folds still match.
+    # Existing records and single-fold readers keep their original format.
+    splits = None
+    if outer_folds is not None:
+        splits = outer_split_hashes(task, outer_folds, settings['n_outer_folds'])
+        check_outer_fold(task, search, fold, actual, splits)
     needs_comparison = True
     if saved is None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -323,9 +344,11 @@ def begin(root, details):
                 tmp.close()
                 # An expired worker can resume after another worker took the unit.
                 # Never replace a competing claim's input identity.
-                with ledger.PapersLedger(root).locked(write=False):
+                with current.locked(write=False):
                     if not path.exists() and not path.is_symlink():
-                        _compare_task_inputs(settings, search, actual)
+                        _compare_task_inputs(settings, search, actual, splits)
+                        if search == 'pruned':
+                            training_views.pruned_inputs(current, settings, actual, splits)
                         needs_comparison = False
                         os.replace(tmp.name, path)
             finally:
@@ -336,7 +359,10 @@ def begin(root, details):
                        if k not in actual or k not in saved or actual[k] != saved[k])
         raise ValueError(f'Cannot resume {task} fold {fold}. Search inputs differ in {wrong}')
     if needs_comparison:
-        _compare_task_inputs(settings, search, actual)
+        _compare_task_inputs(settings, search, actual, splits)
+        if search == 'pruned':
+            with current.locked(write=False):
+                training_views.pruned_inputs(current, settings, actual, splits)
     return settings
 
 

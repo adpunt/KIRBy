@@ -1763,6 +1763,9 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             print(f"  search_on_fold {dataset_name} fold {fold_i}: pruning "
                   f"mode {_mode!r}")
 
+    from kirby._undefined_spearman import NoCompleteScore
+
+    incomplete = []
     for aug_cond in aug_conditions:
         augs = augmentations if aug_cond != 'none' else None
         try:
@@ -1819,6 +1822,13 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         except _StaleResultDB:
             # Same reason as the other three. See result_cache.StaleResultDB.
             raise
+        except NoCompleteScore as e:
+            if not matched_methods:
+                raise
+            # Save the other requested searches. Never return an incomplete comparison.
+            method = 'original' if aug_cond == 'none' else aug_cond
+            incomplete.append(f'{method} | {e}')
+            print(f'  {dataset_name} fold {fold_i} | {incomplete[-1]}', flush=True)
         except Exception as e:
             if require_complete_search:
                 raise
@@ -1826,6 +1836,9 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             rec = results.record_failure(e, tier=tier, dataset=dataset_name,
                                          aug_condition=aug_cond)
             rec['fold'] = int(fold_i)
+    if incomplete:
+        raise ValueError(f'Incomplete Reduced search for {dataset_name} fold {fold_i} | '
+                         + ' | '.join(incomplete))
     return results
 
 
@@ -9591,10 +9604,8 @@ def top_hybrids(search, downstream_model, n=2, *, budget=None,
             counts['n_rows_dropped_wrong_fold_count'] += 1
             continue
 
-        # rep_count is NOT restored to the top level by _db_row_to_result
-        # (find_best_hybrid.py:5839-5883); it survives only inside the pickled
-        # Blueprint (Blueprint.rep_count, :1436). A freshly computed row carries
-        # it (:7033). rep_count_source makes a mixed-provenance ranking visible.
+        # Readers of earlier searches could return the view count only in
+        # the blueprint. Keep that fallback for results already in memory.
         bp = row.get('blueprint')
         if 'rep_count' in row:
             rep_count, rc_source = row.get('rep_count'), 'row'

@@ -1,5 +1,7 @@
 """General jobs launched earlier must be distinguishable from scheduled jobs."""
-from experiments.papers import worker_queue
+import pytest
+
+from experiments.papers import ledger, plan, worker_queue
 from slurm_scripts import papers_tonight as tonight
 
 
@@ -55,3 +57,48 @@ def test_saved_claim_host_and_cluster_must_match(tmp_path, monkeypatch, capsys):
     text = capsys.readouterr().out
     assert 'job files match' in text
     assert 'Check active jobs' not in text
+
+
+def _temporary_run(tmp_path):
+    current = ledger.PapersLedger(tmp_path)
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    current.init(plan.build_rows(['herg_ki']), cfg, pointer=False)
+    return current
+
+
+@pytest.mark.parametrize('state', ['R', 'CF', 'CG', 'S'])
+def test_worker_update_refuses_jobs_between_claims(tmp_path, monkeypatch, state):
+    current = _temporary_run(tmp_path)
+    before = current.path.read_bytes()
+    jobs = [dict(cluster='arc', state=state, id='14381211', name=worker_queue.prefix(tmp_path) + '7200')]
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda *, strict: jobs if strict else [])
+    monkeypatch.setattr(tonight.job_status, '_checked_claims', lambda state: iter(()))
+    with pytest.raises(ValueError, match='arc:14381211'):
+        tonight._check_worker_update(tmp_path)
+    assert current.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('status', ['active', 'unconfirmed'])
+def test_worker_update_checks_claims_even_if_job_listing_empty(tmp_path, monkeypatch, status):
+    current = _temporary_run(tmp_path)
+    before = current.path.read_bytes()
+    checked = [('arc', 'search_pruned', 'herg_ki', 'search_f3', {'job': 'arc:14381211:c1:9'}, status)]
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda **kw: [])
+    monkeypatch.setattr(tonight.job_status, '_checked_claims', lambda state: iter(checked))
+    with pytest.raises(ValueError, match=f'14381211.*herg_ki.*search_f3.*{status}'):
+        tonight._check_worker_update(tmp_path)
+    assert current.path.read_bytes() == before
+
+
+def test_waiting_jobs_other_runs_and_final_claims_allow_update(tmp_path, monkeypatch, capsys):
+    current = _temporary_run(tmp_path)
+    before = current.path.read_bytes()
+    jobs = [dict(cluster='arc', state='PD', id='10', name=worker_queue.prefix(tmp_path) + '7200'),
+            dict(cluster='arc', state='R', id='11', name='unrelated')]
+    checked = [('arc', 'search_pruned', 'logd', 'search_f0', {'job': 'arc:1:c1:9'}, 'timeout'),
+               ('htc', 'reps', 'qm9', 'reps', {'job': 'htc:3:c1:7'}, 'other final')]
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda **kw: jobs)
+    monkeypatch.setattr(tonight.job_status, '_checked_claims', lambda state: iter(checked))
+    tonight._check_worker_update(tmp_path)
+    assert 'No active or unconfirmed Papers jobs' in capsys.readouterr().out
+    assert current.path.read_bytes() == before

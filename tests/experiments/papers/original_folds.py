@@ -114,6 +114,15 @@ def tally(current, checked, ready):
             else:
                 category, why = _state(current, row, step, key, work, jobs.get((task, key)),
                                        (task, key) in offered)
+                if recovery.winner_failure(current.root, task, key, work):
+                    try:
+                        recovery.missing_winner(current.root, task, fold, report_work=work)
+                    except search_report.ERRORS as exc:
+                        category, why = INVALID, str(exc)
+                    else:
+                        # Keep the actual retry status until the ledger has a verified report.
+                        why = ('Scores verified, winner report missing. Before repeating the search, '
+                               f'preview recover_search_summary.py --dataset {task} --missing-winner {fold}')
             counts[category].append((task, fold, why))
     return tasks, n, counts
 

@@ -8,7 +8,7 @@ import sqlite3
 
 from experiments.papers import audit, pruned_winners
 from experiments.reduced_search import clean_tier
-from kirby import result_cache
+from kirby import result_cache, _undefined_spearman
 
 
 def _measurements(path, task, model, method, budget, best, lower):
@@ -48,6 +48,19 @@ def _measurements(path, task, model, method, budget, best, lower):
                     inner_widths.update(counts)
             if isinstance(seconds, (float, int)) and math.isfinite(seconds) and seconds >= 0:
                 times.append(seconds)
+        unranked, early = {}, {}
+        fields = ('allocation_method', 'importance_method', 'internal_evaluator', 'rep_count')
+        filters = dict(tier=clean_tier(task), objective='predictive', model=model,
+                       aug_strategy=method, budget=budget, rep_subset='all', tune='')
+        for record, evidence in _undefined_spearman.read(db, filters):
+            key = tuple(record[k] for k in fields)
+            if key in scores or key in unranked or key in early:
+                raise ValueError(f'Conflicting score with undefined Spearman at {path}')
+            if evidence['phase'] == 'all':
+                unranked[key] = evidence
+                times.append(evidence['time_seconds'])
+            else:
+                early[key] = evidence
     if (audit._search_stamp(path) != stamp or not scores
             or (min if lower else max)(scores.values()) != best):
         raise ValueError(f'Saved scores disagree with the verified comparison at {path}')
@@ -55,7 +68,28 @@ def _measurements(path, task, model, method, budget, best, lower):
         widths = inner_widths
     return dict(scores=scores, per_fold=per_fold, feature_counts=feature_counts,
                 widths=sorted(widths) if None not in widths else [], by_fold=complete,
-                seconds=math.fsum(times) if len(times) == len(scores) else None)
+                unranked=unranked, early=early,
+                seconds=math.fsum(times) if len(times) == len(scores) + len(unranked) else None)
+
+
+def _count(data):
+    return len(data['scores']) + len(data.get('unranked', {}))
+
+
+def _check_undefined(data, reference):
+    # The pruning fits must agree with the same inner folds in Full.
+    if data['scores'].keys() & reference.get('unranked', {}).keys():
+        return False
+    for key, item in {**data.get('early', {}), **data.get('unranked', {})}.items():
+        other = reference.get('unranked', {}).get(key)
+        if other is None:
+            return False
+        n = len(item['fold_scores'])
+        if (item['fold_scores'] != other['fold_scores'][:n]
+                or item['features_by_fold'] != other['features_by_fold'][:n]
+                or item['constant'] != {k: v for k, v in other['constant'].items() if int(k) < n}):
+            return False
+    return True
 
 
 def _pruned_time(path, task, method, model, budget, data, full_count):
@@ -74,7 +108,7 @@ def _pruned_time(path, task, method, model, budget, data, full_count):
         entry = record['early_scoring'][model][str(budget)]
         evaluated, timed, seconds = entry['evaluated'], entry['timed'], entry['seconds']
         if (type(evaluated) is not int or type(timed) is not int
-                or not len(data['scores']) <= evaluated <= full_count <= record['configs_before']
+                or not _count(data) <= evaluated <= full_count <= record['configs_before']
                 or not 0 <= timed <= evaluated):
             raise ValueError
         if timed < evaluated:
@@ -89,7 +123,7 @@ def _pruned_time(path, task, method, model, budget, data, full_count):
         return f'Early scoring {seconds:.2f} s | final scoring time unavailable'
     data['seconds'] = math.fsum([seconds, final])
     early = audit._count(evaluated, 'early evaluation')
-    final_count = audit._count(len(data['scores']), 'evaluation')
+    final_count = audit._count(_count(data), 'evaluation')
     return (f'Pruned scoring includes {seconds:.2f} s for {early} '
             f'and {final:.2f} s for {final_count} on all inner folds')
 
@@ -105,7 +139,11 @@ def _line(mode, score, loss, data):
     width = _range(widths) if widths else 'unavailable'
     source = ('unavailable' if not widths else 'per inner fold' if data['by_fold']
               else 'saved mean rounded down')
-    return f"{mode} | {score:.8g} | {loss:+.8g} | {width} | {len(data['scores'])} | {timing} | {source}"
+    detail = ''
+    if data.get('early') or data.get('unranked'):
+        detail = (f" | undefined Spearman during pruning {len(data['early'])}, "
+                  f"on the full set of inner folds {len(data['unranked'])}")
+    return f"{mode} | {score:.8g} | {loss:+.8g} | {width} | {_count(data)} | {timing} | {source}{detail}"
 
 
 def _largest_difference(data, reference, keys, field):
@@ -142,11 +180,15 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
             path = (pruned_winners._database(settings, task, fold, method) if mode == 'pruned'
                     else (fast if mode == 'fast' else reduced)['db'])
             data = _measurements(path, task, model, method, budget, pair['score'], lower)
+            if not _check_undefined(data, reference):
+                outputs.append(f"Check | {task} fold {fold} {model} {label} | {mode} and full | "
+                               "different evidence for undefined Spearman. This pair is excluded from the summary.")
+                continue
             if not data['scores'].keys() <= reference['scores'].keys():
                 raise ValueError(f'{mode} has settings absent from full at {path}')
             detail = None
             if mode == 'pruned':
-                detail = _pruned_time(path, task, method, model, budget, data, len(reference['scores']))
+                detail = _pruned_time(path, task, method, model, budget, data, _count(reference))
             outputs.append(_line(mode, pair['score'], pair['loss'], data))
             if detail:
                 outputs.append(detail)

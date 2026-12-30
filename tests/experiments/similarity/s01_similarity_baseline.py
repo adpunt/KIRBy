@@ -28,6 +28,8 @@ DECIDED 2026-10-06 (Adelaide delegated):
   compared across distances.
 - No importance weighting in the distances: weighting is not s01's question.
 """
+import hashlib
+import json
 import sys
 import os
 import time
@@ -44,7 +46,8 @@ from experiments._shared import (
 from experiments.similarity.similarity_helpers import (
     run_antibody_cliff_analysis,
     _pairwise_delta, _sample_offdiag_pairs,
-    sac_pair_sample, permuted_delta_ranks, rank_correlation, shuffled_correlations,
+    PAIR_LABEL_SHUFFLES, sac_pair_sample, permuted_delta_ranks,
+    rank_correlation, shuffled_correlations,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
 )
 
@@ -79,6 +82,12 @@ _SALI_ZERO_TOL = 1e-12
 # =============================================================================
 # EXPERIMENT
 # =============================================================================
+
+def _partial_digest(inputs, key, scores):
+    """Check the scores against the representation, samples and pairs that produced them."""
+    record = json.dumps([inputs, key, scores], sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(record.encode()).hexdigest()
+
 
 def run(data, config, output_dir, dataset_name, **kwargs):
     """Establish the problem: how poorly standard distances correlate with
@@ -144,6 +153,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     registered = paper3 and bool(os.getenv('KIRBY_PAPERS_RUN'))
     if registered:
         from experiments.papers import similarity_scores, training_views
+        from experiments.papers.search_inputs import digest
         reps = training_views.prepare(data, reps)
 
     # The kNN record (KNN_SEARCH_SPACE_RECORD.md axes 2, 4, 5, 6): which
@@ -163,22 +173,26 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     results['n_outer_folds'] = n_folds
     print(f"  {n_folds} outer fold(s); {len(reps)} representations")
 
+    used_folds = experiment_folds(folds)
+    if registered:
+        results['direct_inputs'] = training_views.experiment_inputs(dataset_name, 's01', reps, used_folds, data)
+
     # Each (fold, representation) is written to
     # s01_similarity_baseline/<dataset>.partial.jsonl as it finishes and read
     # back on the next attempt (_checkpoint.py). Its scores depend only on the
     # fold's rows, the matrix, the labels and the pairs/shuffles below (fixed
     # seeds), so reading one back gives the numbers a fresh computation gives.
-    from experiments._checkpoint import (
-        Checkpoint, experiment_sidecar, run_identity)
-    _ck = Checkpoint(
-        experiment_sidecar(output_dir, 's01_similarity_baseline', dataset_name),
+    from experiments._checkpoint import experiment_checkpoint, run_identity
+    force_rerun = kwargs.pop('force_rerun', False)
+    _ck = experiment_checkpoint(
+        output_dir, 's01_similarity_baseline', dataset_name,
         run_identity('s01_similarity_baseline', dataset_name, data, config,
                      kwargs=kwargs, version=results['result_version'],
                      n_outer_folds=n_folds, knn_axes=axes,
-                     reps=sorted(reps)))
+                     reps=sorted(reps)), force_rerun=force_rerun)
 
     fold_records = []
-    for fold_i, (tr, va) in enumerate(experiment_folds(folds)):
+    for fold_i, (tr, va) in enumerate(used_folds):
         tr = np.asarray(tr)
         va = np.asarray(va)
         _t_fold = time.time()
@@ -200,12 +214,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
         y_tr = labels[tr]
         y_va = labels[va]
-        # The held-out pairs and their 200 shuffled activity columns, once per
-        # fold: neither depends on the representation or the distance.
+        # The held-out pairs are common to every representation and distance.
         pairs = sac_pair_sample(len(va), n_sample,
                                 scalable=len(va) > S01_MAX_DENSE_N)
-        perm_ranks = permuted_delta_ranks(y_va, pairs[0], pairs[1],
-                                          is_clf=is_classification)
+        # Build the shuffled ranks only if a representation still needs scoring.
+        perm_ranks = None
+        if registered:
+            inputs = results['direct_inputs']
+            evidence = (_ck.identity, inputs['labels_sha256'], inputs['groups_sha256'],
+                        digest(pairs[0]), digest(pairs[1]), PAIR_LABEL_SHUFFLES)
         # The activity difference a neighbour counts as "very different",
         # from training-row pairs only (None on classification).
         viol_ref = None if paper3 else _violation_reference(y_tr, is_classification,
@@ -213,7 +230,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         fold_rec['sac_sampling'] = {
             'n_pairs': int(len(pairs[0])),
             'n_pairs_available': int(len(va) * (len(va) - 1) // 2),
-            'n_permutations': int(perm_ranks.shape[0]),
+            'n_permutations': PAIR_LABEL_SHUFFLES,
             'note': ('every sac_rho in this fold is one Spearman over these '
                      'pairs of held-out molecules, and every '
                      'sac_permutation_null_sd is the spread of that Spearman '
@@ -227,25 +244,37 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             fold_rec.update(training_views.fold_details(current))
         for rep_name, X in current.items():
             key = dict(fold=fold_i, rep=rep_name)
-            if rep_name in fold_rec.get('training_views', {}):
-                key.update(fold_rec['training_views'][rep_name])
+            if registered:
+                key.update(results['direct_inputs']['splits'][fold_i])
+                if rep_name in fold_rec.get('training_views', {}):
+                    key.update(fold_rec['training_views'][rep_name])
+                else:
+                    key['values_sha256'] = results['direct_inputs']['views_sha256'][rep_name]
             if _ck.done(**key):
-                saved = _ck.get(**key)
                 try:
+                    saved = _ck.get(**key)
                     if registered:
+                        stored = saved.pop('sha256', None)
+                        if stored != _partial_digest(evidence, key, saved):
+                            raise ValueError('Missing or different checksum on the partial S01 scores')
                         similarity_scores.s01_rep(rep_name, saved, axes, len(pairs[0]), X.shape[1])
-                except ValueError as exc:
+                except (KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError) as exc:
                     print(f"    Repeating {rep_name} in fold {fold_i}. {exc}")
                 else:
                     fold_rec['reps'][rep_name] = saved
                     continue
+            if perm_ranks is None:
+                perm_ranks = permuted_delta_ranks(y_va, *pairs, is_clf=is_classification)
+                fold_rec['sac_sampling']['n_permutations'] = int(perm_ranks.shape[0])
             rec = _score_rep_fold(
                 rep_name, np.asarray(X), tr, va, y_tr, y_va, axes,
                 pairs=pairs, perm_ranks=perm_ranks, viol_ref=viol_ref,
                 is_classification=is_classification)
             if registered:
                 similarity_scores.s01_rep(rep_name, rec, axes, len(pairs[0]), X.shape[1])
-            _ck.put(rec, **key)
+                _ck.put(dict(rec, sha256=_partial_digest(evidence, key, rec)), **key)
+            else:
+                _ck.put(rec, **key)
             fold_rec['reps'][rep_name] = rec
         print(f"    fold {fold_i + 1} done in {time.time() - _t_fold:.1f}s")
         fold_records.append(fold_rec)

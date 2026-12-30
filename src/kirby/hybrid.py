@@ -1303,6 +1303,14 @@ def _refuse_missing_evaluator_library(asked, module, err):
         f"for an evaluator you can actually run.")
 
 
+class NoAllocationScores(ValueError):
+    """No selected view could be scored. The search must check why before continuing."""
+
+    def __init__(self, message, scores):
+        super().__init__(message)
+        self.scores = dict(scores)
+
+
 def _require_scored_reps(baseline_scores, objective, where,
                          val_labels=None, is_clf=False):
     """Raise when no representation could be scored on the held-out block.
@@ -1340,8 +1348,8 @@ def _require_scored_reps(baseline_scores, objective, where,
     if OBJECTIVE_PREDICTIVE in _components and os.environ.get('KIRBY_PAPERS_RUN'):
         labels = (f'{len(np.unique(val_labels))} distinct labels among '
                   f'{len(val_labels)} validation samples. ' if val_labels is not None else '')
-        raise ValueError(head + labels + 'Check predictions and scores for '
-                         + ', '.join(sorted(baseline_scores)) + '.')
+        raise NoAllocationScores(head + labels + 'Check predictions and scores for '
+                                 + ', '.join(sorted(baseline_scores)) + '.', baseline_scores)
     if is_clf and val_labels is not None and OBJECTIVE_SIMILARITY in _components:
         n_classes = int(len(np.unique(np.asarray(val_labels).ravel())))
         if n_classes > 2:
@@ -4518,11 +4526,40 @@ def _pool_and_rank_aug_features(augmentations_train, augmentations_val,
     return ranked_tr, ranked_vl, ranked_prov
 
 
-def _augmentation_score(value, objective, method, count):
-    """A failed prediction cannot decide whether augmentation improves the score."""
+class ConstantAugmentation(PapersEvaluatorError):
+    """A required comparison of augmentation features gave identical predictions."""
+
+    def __init__(self, method, count, width, stats):
+        super().__init__(f'Undefined Spearman comparing {method} with {count} augmentation features')
+        self.method = method
+        self.width = int(width)
+        self.stats = dict(stats, extra_features_tested=int(count))
+
+
+def _augmentation_score(method, count, x_train, x_val, y_train, y_val, *,
+                        model, metric_fn, lower_is_better, objective, is_clf, groups_val):
+    """Keep a failed comparison from deciding how many augmentation features to use."""
+    strict = objective == OBJECTIVE_PREDICTIVE and bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    inspect_predictions = (strict and not is_clf and model is not None
+                           and metric_name_for_fn(metric_fn) == 'spearman')
+    result = _evaluate_allocation(
+        x_train, x_val, y_train, y_val, model=model, metric_fn=metric_fn,
+        lower_is_better=lower_is_better, objective=objective, is_clf=is_clf,
+        groups_val=groups_val, return_predictions=inspect_predictions)
+    if inspect_predictions:
+        value, predictions = result
+        if np.isnan(value) and predictions is not None:
+            from kirby._undefined_spearman import constant
+            stats = constant(y_val, predictions)
+            if stats is not None:
+                # The search can continue with another configuration. Never
+                # choose a different count based on an incomplete comparison.
+                raise ConstantAugmentation(method, count, x_train.shape[-1], stats)
+    else:
+        value = result
     if np.isfinite(value):
         return float(value)
-    if objective == OBJECTIVE_PREDICTIVE and os.environ.get('KIRBY_PAPERS_RUN'):
+    if strict:
         raise PapersEvaluatorError(f'Invalid {method} prediction score with {count} augmentation features')
     return -np.inf
 
@@ -4767,15 +4804,10 @@ def augment_capped(
             if ctr is not None:
                 Xtr = np.concatenate([Xtr, ctr], axis=-1)
                 Xvl = np.concatenate([Xvl, cvl], axis=-1)
-        s = _evaluate_allocation(
-            Xtr, Xvl, y_train, y_val,
+        return _augmentation_score(
+            'capped', k, Xtr, Xvl, y_train, y_val,
             model=model, metric_fn=metric_fn, lower_is_better=lower_is_better,
-            objective=objective, is_clf=is_clf, groups_val=groups_val,
-        )
-        # _evaluate_allocation is higher-is-better. Non-finite means
-        # infeasible: -inf so it can never beat k=0 rather than dropping out
-        # of the comparison.
-        return _augmentation_score(s, objective, 'capped', k)
+            objective=objective, is_clf=is_clf, groups_val=groups_val)
 
     # k=0 first and a strict '>' below, so ties go to the SMALLEST k: keeping
     # the base intact is the default outcome, not a fallback.
@@ -5030,15 +5062,10 @@ def augment_uncapped(
         cand_vl = _cand_block_k(_sel, augmentations_val) if k else None
         X_tr = np.concatenate([X_base_train, cand_tr], axis=-1) if cand_tr is not None else X_base_train
         X_vl = np.concatenate([X_base_val, cand_vl], axis=-1) if cand_vl is not None else X_base_val
-        s = _evaluate_allocation(
-            X_tr, X_vl, y_train, y_val,
+        return _augmentation_score(
+            'uncapped', k, X_tr, X_vl, y_train, y_val,
             model=model, metric_fn=metric_fn, lower_is_better=lower_is_better,
-            objective=objective, is_clf=is_clf, groups_val=groups_val,
-        )
-        # _evaluate_allocation is higher-is-better (it negates the metric when
-        # lower_is_better). A non-finite score means infeasible — -inf so it can
-        # never beat k=0, instead of being dropped from the comparison.
-        return _augmentation_score(s, objective, 'uncapped', k)
+            objective=objective, is_clf=is_clf, groups_val=groups_val)
 
     # k=0 first, and strict '>' below, so ties go to the SMALLEST k — keeping
     # nothing is the default outcome, not a fallback.

@@ -18,6 +18,7 @@ Functions:
 - create_pocket_composition_features: pocket AA composition (20D)
 """
 
+from contextlib import closing, nullcontext
 import os
 from pathlib import Path
 import tempfile
@@ -1891,6 +1892,43 @@ def _cached_papers_3di(path: Path, sequence: str):
     return None
 
 
+def _papers_prostt5_requests(requests):
+    """Let simultaneous builds work on different missing predictions first.
+
+    A lock protects one request until its checked output can be read. Always
+    recheck the cache after acquiring the lock, even if the previous job died.
+    A waiting worker never holds another request while it waits.
+    """
+    import fcntl
+    import stat
+
+    folder = _papers_prediction_dir('prostt5_locks')
+    pending = []
+    for batch, flags in ((requests, fcntl.LOCK_EX | fcntl.LOCK_NB),
+                         (pending, fcntl.LOCK_EX)):
+        for key, seq in batch:
+            path = folder / f'{key}.lock'
+            if path.is_symlink():
+                raise ValueError(f'Linked ProstT5 lock at {path}')
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError(f'Invalid ProstT5 lock at {path}')
+                try:
+                    fcntl.flock(fd, flags)
+                except BlockingIOError:
+                    if flags & fcntl.LOCK_NB:
+                        pending.append((key, seq))
+                        continue
+                    raise
+                if not os.path.samestat(info, path.lstat()):
+                    raise ValueError(f'Replaced ProstT5 lock at {path}')
+                yield key, seq
+            finally:
+                os.close(fd)
+
+
 def _predict_3di_with_prostt5(
     sequences: List[str],
     device: str = None,
@@ -1979,8 +2017,11 @@ def _predict_3di_with_prostt5(
                 extra = f' ({reused} reused since start)' if reused else ''
                 print(f"    ProstT5 progress: {count}/{len(compute_list)}{extra}")
 
-        with torch.no_grad():
-            for idx, (h, seq) in enumerate(compute_list):
+        # Closing the iterator also releases the current request if inference fails.
+        requests = (closing(_papers_prostt5_requests(compute_list))
+                    if papers else nullcontext(compute_list))
+        with torch.no_grad(), requests as missing:
+            for idx, (h, seq) in enumerate(missing):
                 if papers:
                     # A different task can finish this sequence hours after the initial check.
                     cache_path = cache_dir / f'checked_v2_{h}.3di'

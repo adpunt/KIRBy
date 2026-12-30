@@ -229,6 +229,172 @@ def test_earlier_scores_without_search_input_prevent_new_fit(run, monkeypatch, k
     assert not path.exists() and old.read_bytes() == b'unverified'
 
 
+@pytest.mark.parametrize('search,method', [
+    ('pruned', 'none'), ('fast', 'none'), ('reps_excluded', 'none'),
+    ('pruned', 'capped'), ('pruned', 'uncapped'), ('fast', 'uncapped')])
+def test_worker_checks_other_outer_folds_before_writing_any_input(run, monkeypatch, search, method):
+    from importlib import import_module
+    from experiments.noise import noise_helpers
+    from experiments.orchestrate import search_unit
+    from experiments.papers import main_augmentation as aug
+
+    engine = import_module('kirby.find_best_hybrid')
+    cfg = run.settings()
+    task = 'logd'
+    if method != 'none':
+        cfg['searches']['pruned'][aug.FIELD] = list(aug.METHODS)
+        if search == 'fast':
+            cfg['searches']['fast'][aug.FIELD] = ['uncapped']
+        (run.root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    donors = {k: np.arange(120).reshape(60, 2) for k in aug.donors(task)}
+    labels = np.arange(60)
+    groups = np.repeat(np.arange(30), 2)
+    views = {k: np.arange(120).reshape(60, 2) for k in full._representations(task)}
+    folds = engine.nested_cv_outer_folds(views, labels, groups, 5, 42, 'regression')
+    # Both assignments keep each group intact. Using the first fold from one
+    # and the other four from the second would repeat one group and miss one.
+    first, second = folds[0][1], folds[1][1]
+    order = np.arange(len(labels))
+    left = np.flatnonzero(groups == groups[first[0]])
+    right = np.flatnonzero(groups == groups[second[0]])
+    order[left], order[right] = right, left
+    changed = [(np.sort(order[tr]), np.sort(order[te])) for tr, te in folds]
+    assert np.intersect1d(first, changed[1][1]).size == 2
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(run.root))
+
+    class BeforeFit(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise BeforeFit()
+
+    def start(mode, fold, assignment):
+        chosen = 'none' if fold == 0 else method
+        excluded = cfg['searches'][mode].get('reps_excluded', [])
+        reps = {k: v for k, v in views.items() if k not in excluded}
+        data = dict(labels=labels, groups=groups, reps=reps, task_type='regression', augmentations=donors)
+        with monkeypatch.context() as patch:
+            for key, value in ledger.settings_env(cfg, mode).items():
+                patch.setenv(key, value)
+            patch.setenv(aug.VARIABLE, chosen)
+            patch.setenv('KIRBY_CACHE_DIR', str(aug.cache(cfg, mode, chosen)))
+            patch.setattr(aug, 'run', stop)
+            patch.setattr(noise_helpers, 'load_noise_data', lambda name: (data, list(reps)))
+            patch.setattr(engine, 'nested_cv_outer_folds', lambda *a, **kw: assignment)
+            patch.setattr(_shared, 'fold_neighbour_space_recipes', stop)
+            search_unit.main([task, '--fold', str(fold)])
+
+    with pytest.raises(BeforeFit):
+        start('pruned', 0, folds)
+    _, saved = inputs._paths(cfg, task, 'pruned', 0)
+    original = saved.read_bytes()
+    _, candidate = inputs._paths(cfg, task, search, 1, method)
+    with pytest.raises(ValueError, match='pruned fold 0 used different training'):
+        start(search, 1, changed)
+    assert not candidate.exists()
+    assert saved.read_bytes() == original
+    with pytest.raises(BeforeFit):
+        start(search, 1, folds)
+    saved_second = candidate.read_bytes()
+    with pytest.raises(BeforeFit):
+        start(search, 1, folds)
+    assert saved.read_bytes() == original and candidate.read_bytes() == saved_second
+
+
+def test_retry_compares_other_folds_even_when_requested_fold_matches(run, monkeypatch):
+    cfg = run.settings()
+    for key, value in ledger.settings_env(cfg, 'pruned').items():
+        monkeypatch.setenv(key, value)
+    data = dict(labels=np.arange(15), groups=np.arange(15),
+                reps={k: np.arange(30).reshape((15, 2)) for k in full._representations('logd')})
+    folds = [(order[:12], order[12:]) for order in (np.roll(np.arange(15), 3 * i) for i in range(5))]
+    subset = [inputs.record('logd', data, *folds[i], fold=i, n=5, seed=42, suffix=None) for i in (0, 1)]
+    for details in subset:
+        inputs.begin(run.root, details, outer_folds=folds)
+    with pytest.raises(ValueError, match='number of outer folds'):
+        inputs.begin(run.root, subset[1], outer_folds=folds[:2])
+    reordered = [folds[2], folds[1], folds[0], *folds[3:]]
+    for i in (0, 1):
+        with pytest.raises(ValueError, match='pruned fold 0 used different training'):
+            inputs.begin(run.root, subset[i], outer_folds=reordered)
+    assert inputs.begin(run.root, subset[1], outer_folds=folds) == cfg
+
+
+@pytest.mark.parametrize('change,reason', [
+    ('folds', 'fold 0 used different training'),
+    ('labels', 'labels_sha256'),
+    ('groups', 'groups_sha256'),
+    ('features', 'views_sha256'),
+    ('order', 'view_order'),
+    ('link', 'Linked comparison path'),
+])
+def test_pretraining_checks_sibling_folds_before_fitting(run, monkeypatch, change, reason):
+    from importlib import import_module
+    from experiments.noise import noise_helpers
+    from experiments.papers import pretraining_searches as comparisons
+
+    cfg = run.settings()
+    cfg['open'][plan.PRETRAINING_COMPARISON] = True
+    (run.root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    engine = import_module('kirby.find_best_hybrid')
+    task = 'logd'
+    labels = np.arange(60)
+    groups = np.repeat(np.arange(30), 2)
+    reps = {k: np.arange(120).reshape(60, 2) for k in full._representations(task)
+            if k not in plan.REPS_EXCLUDED_REPS}
+    folds = engine.nested_cv_outer_folds(reps, labels, groups, 5, 42, 'regression')
+
+    class BeforeFit(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise BeforeFit()
+
+    def start(fold, different=False):
+        views = {k: v.copy() for k, v in reps.items()}
+        data = dict(labels=labels.copy(), groups=groups.copy(), reps=views, task_type='regression')
+        assignment = folds
+        if different:
+            if change == 'folds':
+                # Using the second assignment for fold 1 would repeat all of fold 0.
+                assignment = [folds[1], folds[0], *folds[2:]]
+            elif change in ('labels', 'groups'):
+                data[change][0] += 100
+            elif change == 'features':
+                views[next(iter(views))][0, 0] += 10
+            elif change == 'order':
+                data['reps'] = dict(reversed(list(views.items())))
+        unit = plan.SEARCH_UNIT.format(fold=fold)
+        for key, value in comparisons.environment(run.root, cfg, task, unit).items():
+            monkeypatch.setenv(key, value)
+        monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda name: (data, list(data['reps'])))
+        monkeypatch.setattr(engine, 'nested_cv_outer_folds', lambda *a, **kw: assignment)
+        monkeypatch.setattr(_shared, 'search_on_fold', stop)
+        monkeypatch.setattr(sys, 'argv', ['check', '--run', str(run.root), '--dataset', task, '--unit', unit])
+        comparisons.main()
+
+    with pytest.raises(BeforeFit):
+        start(0)
+    prior, _, _ = comparisons._location(run.root, task, 'search_f0')
+    next_fold, _, _ = comparisons._location(run.root, task, 'search_f1')
+    saved, candidate = prior / 'inputs.json', next_fold / 'inputs.json'
+    original = saved.read_bytes()
+    if change == 'link':
+        saved.rename(prior / 'saved.json')
+        saved.symlink_to(prior / 'saved.json')
+    with pytest.raises(ValueError, match=reason):
+        start(1, different=True)
+    assert not candidate.exists() and saved.read_bytes() == original
+    if change == 'link':
+        return
+    with pytest.raises(BeforeFit):
+        start(1)
+    earlier = candidate.read_bytes()
+    with pytest.raises(BeforeFit):
+        start(1)
+    assert candidate.read_bytes() == earlier and saved.read_bytes() == original
+
+
 def test_same_number_of_inner_folds_cannot_hide_changed_membership(run, monkeypatch):
     from sklearn.model_selection import GroupKFold
 
@@ -309,7 +475,12 @@ def test_ordinary_and_additional_searches_hold_on_changed_source_after_warm_read
     data = json.loads(path.read_text())
     data['groups_sha256'] = '1' * 64
     path.write_text(json.dumps(data))
-    assert not run.runnable_units(row, step)
+    # Only the stored search record changed. These two experiments fit directly
+    # on the training views and must remain independent of the search.
+    assert set(run.runnable_units(row, step)) == {'c01', 'c04'}
+    for key in ('c01', 'c04'):
+        _, env, _ = worker.prepared_command('logd', row, 'paper2', key, run.root)
+        assert extra.REDUCED not in env and extra.EXTRA not in env
     for key in ('c02', 'c06', 'c23'):
         assert 'different inputs' in run.unit_hold_reason(row, step, key)
         with pytest.raises(ValueError, match='different inputs'):

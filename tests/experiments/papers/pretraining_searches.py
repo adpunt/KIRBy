@@ -41,24 +41,48 @@ def _inputs(settings, task, fold, inputs, path):
     search_inputs._validate(inputs, {'searches': {'pruned': cfg}}, task, 'pruned', fold, path)
 
 
-def _prune(settings, base, task, fold):
+def _bind_inputs(root, settings, base, task, fold, inputs, folds):
+    """Compare the pretraining folds before publishing this fold or resuming a fit."""
+    path = base / 'inputs.json'
+    _inputs(settings, task, fold, inputs, path)
+    splits = search_inputs.outer_split_hashes(task, folds, settings['n_outer_folds'])
+    search_inputs.check_outer_fold(task, 'pretraining', fold, inputs, splits)
+    db = full_budget._database(base / 'pruned', task, len(folds), fold)
+    # Two jobs can arrive at their first fold together. Keep fitting and
+    # hashing outside the lock, and check only the small saved records here.
+    with ledger.PapersLedger(root).locked(write=False):
+        for other in range(len(folds)):
+            prior = base.parent / plan.SEARCH_UNIT.format(fold=other) / 'inputs.json'
+            full_check._plain(root, prior)
+            if not prior.exists():
+                continue
+            if not prior.is_file() or prior.stat().st_size > 2 ** 20:
+                raise ValueError(f'Check pretraining inputs at {prior}')
+            saved = json.loads(prior.read_text())
+            if other == fold:
+                if saved != inputs:
+                    raise ValueError('Pretraining search inputs changed before restart')
+                continue
+            _inputs(settings, task, other, saved, prior)
+            search_inputs.check_outer_fold(task, 'pretraining', other, saved, splits)
+            for key in ('labels_sha256', 'groups_sha256', 'view_order', 'views_sha256'):
+                if saved[key] != inputs[key]:
+                    raise ValueError(f'{task} pretraining folds {fold} and {other} differ in {key}')
+        if not path.exists():
+            if search_inputs._unrecorded_work(db):
+                raise ValueError('Missing pretraining search inputs before restart')
+            full_check._save(root, path, inputs)
+
+
+def _prune(root, settings, base, task, fold):
     from experiments._shared import search_on_fold
     from kirby.registry import require
 
     cache = base / 'pruned'
     full_check._prepare(settings, cache, representation_root=settings['cache_dir'])
-    data, train, inputs = full_budget.fold_inputs(task, fold, 5)
-    path = base / 'inputs.json'
-    full_check._plain(base, path)
-    _inputs(settings, task, fold, inputs, path)
-    db = full_budget._database(cache, task, 5, fold)
-    if path.exists():
-        if json.loads(path.read_text()) != inputs:
-            raise ValueError('Pretraining search inputs changed before restart')
-    elif search_inputs._unrecorded_work(db):
-        raise ValueError('Missing pretraining search inputs before restart')
-    else:
-        full_check._save(base, path, inputs)
+    data, folds, inputs = full_budget.folds_and_inputs(task, fold, 5)
+    _bind_inputs(root, settings, base, task, fold, inputs, folds)
+    train = folds[fold][0]
     result = search_on_fold(
         data['reps'], data['labels'], data['groups'], train_idx=train, fold_i=fold,
         n_outer_folds=5, dataset_name=task, task_type=require(task).task_type,
@@ -164,7 +188,7 @@ def main():
     if output.exists():
         validate(root, settings, task, unit, json.loads(output.read_text()))
         return
-    _prune(settings, base, task, fold)
+    _prune(root, settings, base, task, fold)
     report = _report(settings, base, task, fold, fit=True)
     validate(root, ledger.read_settings(root), task, unit, report)
     full_check._save(root, output, report)

@@ -441,7 +441,9 @@ def pool(results):
                     'matthews_correlation_per_target_highest': (
                         per[-1] if per else None),
                     'n_targets_with_a_correlation': len(per)})
-    out.sort(key=lambda r: -(r['matthews_correlation_pooled'] or -2))
+    # A correlation of zero is defined and ranks above a negative correlation.
+    out.sort(key=lambda r: (r['matthews_correlation_pooled'] is not None,
+                            r['matthews_correlation_pooled']), reverse=True)
     return out
 
 

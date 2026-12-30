@@ -1,4 +1,4 @@
-"""Verify pruned folds rejected solely because their summary was outside the log tail."""
+"""Verify a finished original Pruned search after a log or winner report error."""
 import argparse
 import hashlib
 import json
@@ -17,6 +17,7 @@ from experiments.papers import (audit, enable_augmentation, full_check, ledger, 
 
 
 STEP = 'search_pruned'
+WINNER_ERROR = 'TypeError: pruning_revisions() takes 2 positional arguments but 3 were given'
 
 
 def _error(task, key):
@@ -39,7 +40,7 @@ def _private(root, path):
     return audit._stamp(path)[1:]
 
 
-def _snapshot(current, task):
+def _snapshot(current, task, *, missing=None, readonly=False):
     """Only metadata under the lock. Any new attempt or changed file cancels the review."""
     root = enable_augmentation._paths(current)
     for path in (current.path, current.lock_path, current.events, current.md):
@@ -55,13 +56,16 @@ def _snapshot(current, task):
         raise ValueError(f'Check the current task for {task}')
     step = current.stage_of(row, STEP)
     candidates = {}
-    for fold in range(5):
+    for fold in (range(5) if missing is None else (missing,)):
         key = f'search_f{fold}'
         work = step['units'][key]
-        if work.get('status') != 'failed' or work.get('error') != _error(task, key):
-            continue
+        if missing is None:
+            if work.get('status') != 'failed' or work.get('error') != _error(task, key):
+                continue
+        elif work.get('status') != 'failed':
+            raise ValueError(f'{task} {key} is no longer a failed search. No recovery needed here.')
         log = runner.log_path(root, task, STEP, key)
-        if (type(work.get('rc')) is not int or work['rc'] != 0
+        if (type(work.get('rc')) is not int or work['rc'] != (0 if missing is None else 1)
                 or type(work.get('attempts')) is not int or work['attempts'] < 1
                 or not work.get('job') or work.get('log') != str(log)
                 or type(work.get('seconds')) not in (float, int)
@@ -70,13 +74,19 @@ def _snapshot(current, task):
             raise ValueError(f'Check the recorded attempt for {task} {key}')
         db, inputs = search_inputs._paths(cfg, task, 'pruned', fold)
         winners = pruned_winners._file(root, task, fold)
-        stamps = [_private(root, path) for path in (log, db, inputs, winners)]
+        stamps = [_private(root, path) for path in (log, db, inputs)]
+        if missing is None:
+            stamps.append(_private(root, winners))
+        else:
+            full_check._plain(root, winners)
+            if winners.exists():
+                raise ValueError(f'A winner report already exists at {winners}')
         audit._search_stamp(db)
         candidates[fold] = (dict(work), stamps, audit.pruning_revisions(db, task))
     if not candidates:
         return {}, None
-    if (row.get('claim') or any(w.get('status') == 'running' for w in step['units'].values())
-            or current.stage_of(row, 'reps')['status'] != 'done'):
+    active = row.get('claim') or any(w.get('status') == 'running' for w in step['units'].values())
+    if (active and not readonly) or current.stage_of(row, 'reps')['status'] != 'done':
         raise ValueError(f'Check the active claim or views for {task}')
     why = model_sweep.decision_hold(current, row, STEP, cfg)
     if why:
@@ -117,12 +127,16 @@ def _verify(current, task, fold, work):
     worker.verify_search(current.root, task, STEP, key, log)
     source = pruned_winners.load(current.root, current.settings(False), task, fold,
                                  method='none', verify=True)
+    _show(task, fold, source, work, f'summary {distance} bytes from end before traceback')
+
+
+def _show(task, fold, source, work, note):
     metric = 'AUROC' if source['metric'] == 'auc' else source['metric']
     scores = ' | '.join(f"{name} {result['score']:.8g} at "
                         + ', '.join(map(str, result['top_budgets'])) + ' features'
                         for name, result in sorted(source['models'].items()))
     print(f"{task} fold {fold} | verified inner {metric} | {scores} | "
-          f"{work['seconds']} seconds | summary {distance} bytes from end before traceback")
+          f"{work['seconds']} seconds | {note}")
 
 
 def review(root, task, apply=None):
@@ -160,14 +174,125 @@ def review(root, task, apply=None):
     return token
 
 
+def winner_failure(root, task, key, work):
+    """Identify a log to verify. A traceback alone never establishes valid scores."""
+    if (not re.fullmatch(r'search_f[0-4]', key) or work.get('status') != 'failed'
+            or type(work.get('rc')) is not int or work['rc'] != 1):
+        return False
+    log = runner.log_path(root, task, STEP, key)
+    if work.get('log') != str(log):
+        return False
+    try:
+        _private(Path(root), log)
+        if pruned_winners._file(root, task, int(key[-1])).exists():
+            return False
+        with log.open('rb') as stream:
+            stream.seek(max(0, stream.seek(0, 2) - 65536))
+            tail = stream.read(65536).rstrip()
+        return tail.endswith(b'\n' + WINNER_ERROR.encode())
+    except (OSError, ValueError):
+        return False
+
+
+def _winner_trace(log, task, fold):
+    """Recognise only the crash in save() after this attempt stored every model."""
+    from experiments.decided_grid import decided_models
+
+    models = sorted(decided_models(task))
+    marker = f'{task} fold {fold}: searches stored in '
+    summary = worker._latest_summary(log, marker)
+    if (not models or not summary or not summary.endswith(f'; models {models}; failed []')
+            or not re.fullmatch(r'\d+s', summary[len(marker):].split(';', 1)[0])):
+        raise ValueError(f'Check the last completed search for {task} fold {fold}')
+    command = f'/orchestrate/search_unit.py {task} --fold {fold} --n-folds 5'.encode()
+    header = stored = trace = save = False
+    last = b''
+    with log.open('rb') as stream:
+        while line := stream.readline(65536):
+            line = line.rstrip()
+            if not line:
+                continue
+            last = line
+            if re.search(rb'=== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', line):
+                header = line.endswith(command)
+                stored = trace = save = False
+            elif line.startswith(marker.encode()):
+                stored = header and line == summary.encode()
+                trace = save = False
+            elif line == b'Traceback (most recent call last):':
+                trace = stored
+                save = False
+            elif trace and line.lstrip().startswith(b'File "'):
+                save = bool(re.search(rb'/papers/pruned_winners\.py", line \d+, in save$', line))
+    if not save or last != WINNER_ERROR.encode():
+        raise ValueError(f'Expected the pruning_revisions error while saving {task} fold {fold}')
+
+
+def missing_winner(root, task, fold, apply=None, *, report_work=None):
+    """Check an original fold without a report. Never fit models or replace a winner."""
+    if type(fold) is not int or fold not in range(5):
+        raise ValueError('Specify an original fold between 0 and 4')
+    current = ledger.PapersLedger(Path(root))
+    enable_augmentation._paths(current)
+    current.load()
+    candidates, stamp = _snapshot(current, task, missing=fold, readonly=apply is None)
+    work = candidates[fold][0]
+    if report_work is not None and (apply is not None or report_work != work):
+        raise ValueError('The reported attempt changed. Repeat the report.')
+    _winner_trace(Path(work['log']), task, fold)
+    cfg = current.settings(False)
+    representation_cache.check_complete(cfg['cache_dir'], task)
+    details, _ = search_inputs._saved(cfg, task, 'pruned', fold)
+    source, raw, db, revision, pruning = pruned_winners._prepare(
+        cfg, task, fold, details, method='none', verify=True)
+    token = hashlib.sha256(stamp.encode() + raw).hexdigest()[:20]
+    if apply is not None and token != apply:
+        raise ValueError('The reviewed search changed. Repeat the preview.')
+    if apply is None:
+        current.load()
+        if _snapshot(current, task, missing=fold, readonly=True)[1] != stamp:
+            raise ValueError('The search changed during verification. Repeat the preview.')
+        _show(task, fold, source, work, 'winner report missing')
+        if report_work is not None:
+            return token
+        print(f'Preview only | --missing-winner {fold} --apply {token}')
+        print('Wait for other searches on this task to finish before applying. No changes or submissions.')
+        return token
+
+    with current.locked():
+        if _snapshot(current, task, missing=fold)[1] != stamp:
+            raise ValueError('The search changed during verification. Repeat the preview.')
+        path = pruned_winners._file(current.root, task, fold)
+        pruned_winners._publish(path, task, 'none', raw, db, revision, pruning, exclusive=True)
+        # The expensive score verification above was done outside the ledger lock.
+        # Check the exact bytes, the database revision and the inputs once more.
+        if path.read_bytes() != raw:
+            raise ValueError(f'Winner report changed during recovery for {task} fold {fold}')
+        pruned_winners.bound_inputs(current.root, cfg, task, fold, method='none')
+        step = current.stage_of(current.row(task), STEP)
+        restored = step['units'][f'search_f{fold}']
+        restored['summary_recovery'] = dict(error=work.get('error'), cause=WINNER_ERROR, preview=token)
+        restored.update(status='ok', error=None)
+        current.close_stage_if_done(task, step)
+        current.event(what='recover_pruned_winner', row=task, fold=fold, preview=token)
+    _show(task, fold, source, work, 'winner restored from saved scores')
+    print('Kept the previous error, attempt count and time. No searches rerun or jobs submitted.')
+    return token
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--dataset', required=True)
+    parser.add_argument('--missing-winner', type=int, metavar='FOLD',
+                        help='Check a missing original Pruned report after the pruning_revisions error.')
     parser.add_argument('--apply', metavar='REVIEWED_PREVIEW')
     args = parser.parse_args(argv)
     try:
-        review(args.run, args.dataset, args.apply)
+        if args.missing_winner is None:
+            review(args.run, args.dataset, args.apply)
+        else:
+            missing_winner(args.run, args.dataset, args.missing_winner, args.apply)
     except (KeyError, IndexError, ValueError, OSError, sqlite3.Error, TypeError, OverflowError) as exc:
         parser.error(str(exc))
 

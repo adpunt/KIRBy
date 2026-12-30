@@ -1,11 +1,12 @@
 """Report work since the last check without altering a Papers unit or its priority."""
 from collections import Counter
+from copy import deepcopy
 import math
 import time
 
 from experiments.orchestrate.runner import PROGRESS_EVERY_S
 from experiments.papers import progress_log as logs
-from experiments.papers.worker_queue import fold_group
+from experiments.papers.worker_queue import fold_group, repeated
 from experiments.worker import parse_slurm_time
 
 
@@ -27,7 +28,7 @@ def _duration(seconds):
     return f'{seconds // 3600} h {seconds // 60 % 60} min'
 
 
-def _longest(step, key, cluster):
+def _longest(step, key, cluster, *, first_only=False):
     """Compare successful folds of the same task, step, model and objective."""
     group = fold_group(key)
     if group is None:
@@ -36,6 +37,7 @@ def _longest(step, key, cluster):
     for other, work in step['units'].items():
         seconds = work.get('seconds')
         if (work['status'] == 'ok' and fold_group(other) == group
+                and not (first_only and repeated(work))
                 and (work.get('job') or '').partition(':')[0] == cluster
                 and type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0):
             times.append(seconds)
@@ -165,7 +167,7 @@ def _position(point, history, timings, left, flags):
     return details
 
 
-def _unit(root, name, step, key, work, jobs, now, record):
+def _unit(root, name, step, key, work, jobs, now, record, *, read_at=None):
     cluster, _, suffix = (work.get('job') or '').partition(':')
     number = suffix.partition(':')[0]
     started = logs.timestamp(work.get('started'))
@@ -192,12 +194,17 @@ def _unit(root, name, step, key, work, jobs, now, record):
         if left is not None and left <= PROGRESS_EVERY_S:
             flags.append('WALL RISK')
     heartbeat = logs.timestamp(work.get('heartbeat'))
-    if heartbeat is None or now - heartbeat >= QUIET_SECONDS:
+    # Check the saved update against the time the ledger was read. Eligibility
+    # checks can run for minutes. The log below has its own observation time.
+    seen = now if read_at is None else read_at
+    if heartbeat is None or seen - heartbeat >= QUIET_SECONDS:
         flags.append('CHECK JOB')
-        details.append(f'last job update {_duration(now - heartbeat)} ago' if heartbeat else 'no job update')
+        details.append(f'last job update {_duration(seen - heartbeat)} ago' if heartbeat else 'no job update')
+    # A short retry with saved predictions cannot establish the speed of a
+    # normal fit. A long retry still matters when assessing the time limit.
     longest = _longest(step, key, cluster)
     if longest and elapsed is not None:
-        if elapsed > longest * 1.2:
+        if elapsed > longest * 1.2 and _longest(step, key, cluster, first_only=True):
             flags.append('SLOW')
             details.append(f'longest completed fold {_duration(longest)}')
         elif left is not None and elapsed + left < longest:
@@ -226,13 +233,53 @@ def _unit(root, name, step, key, work, jobs, now, record):
     return list(dict.fromkeys(flags)), details
 
 
+def report_changes(before, after, message):
+    """Distinguish a later heartbeat from a changed claim, attempt or result."""
+    if before == after:
+        return
+
+    def advance(old, new):
+        if not old or not new or not isinstance(new, dict):
+            return
+        left, right = logs.timestamp(old.get('heartbeat')), logs.timestamp(new.get('heartbeat'))
+        if left is not None and right is not None and left < right:
+            old['heartbeat'] = new['heartbeat']
+
+    # Adjust only a private copy. Every other field has to match, including
+    # the allocation, task, attempt number and order of the steps.
+    snapshot = deepcopy(before)
+    for name, row in snapshot['rows'].items():
+        later = after['rows'].get(name, {})
+        advance(row.get('claim'), later.get('claim'))
+        for stage, other in zip(row['stages'], later.get('stages', [])):
+            for key, work in stage['units'].items():
+                if work['status'] == 'running':
+                    advance(work, other['units'].get(key))
+    if snapshot == after:
+        print('Only job update times changed. The work counts are unchanged.')
+    else:
+        print(message)
+
+
+def _queue_change(previous, current):
+    if previous is None:
+        print('Queue counts saved. Repeat status --track to compare waiting jobs and ready work.')
+        return
+    seconds, before = previous
+    labels = {'waiting': 'waiting ARC jobs', 'active': 'active calculations',
+              'ready': 'ready', 'uncovered': 'uncovered'}
+    changes = [f'{label} {before[key]:,} to {current[key]:,}'
+               for key, label in labels.items() if before[key] != current[key]]
+    print(f'Queue over {_duration(seconds)} | ' + (' | '.join(changes) or 'counts unchanged'))
+
+
 def report(root, state, jobs=None, *, record=False, details=False, now=None, active_ids=None,
-           brief=False):
+           brief=False, coverage=None, read_at=None):
     """Show every warning by default. --details also lists the other running units."""
     now = int(time.time()) if now is None else now
     allocations = None
     if jobs is not None:
-        allocations = {(job['cluster'], job['id']): job for job in jobs}
+        allocations = {(job['cluster'], job.get('allocation_id', job['id'])): job for job in jobs}
     issues, other = [], []
     warnings = {}
     counts = Counter()
@@ -241,7 +288,8 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None, act
             for key, work in step['units'].items():
                 if work['status'] != 'running' or (active_ids is not None and id(work) not in active_ids):
                     continue
-                flags, values = _unit(root, name, step, key, work, allocations, now, record)
+                flags, values = _unit(root, name, step, key, work, allocations, now, record,
+                                      read_at=read_at)
                 counts.update(flags)
                 if brief:
                     for flag in flags:
@@ -252,16 +300,22 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None, act
                     other.append(' | '.join(values))
     if record:
         try:
-            change = logs.step_counts(root, state, now)
+            if coverage is None:
+                change = logs.step_counts(root, state, now)
+            else:
+                change, previous = logs.record_counts(root, state, now, coverage=coverage)
         except (OSError, ValueError) as exc:
             print(f'Could not save the step counts. {exc}')
         else:
             if change is None:
-                print('First progress check saved in logs/progress. Repeat --track to compare completed units.')
+                what = 'completed units and the queue' if coverage is not None else 'completed units'
+                print(f'First progress check saved in logs/progress. Repeat --track to compare {what}.')
             else:
                 elapsed, differences = change
                 summary = ' | '.join(f'{step} {count:+d}' for step, count in differences.items() if count)
                 print(f'Change in completed units over {_duration(elapsed)} | {summary or "none"}')
+            if coverage is not None and change is not None:
+                _queue_change(previous, coverage)
     if not issues and not other:
         return
     total = len(issues) + len(other)

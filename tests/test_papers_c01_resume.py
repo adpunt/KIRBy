@@ -82,6 +82,7 @@ def test_changed_inputs_never_reuse_an_affected_fit(example, change):
 
 
 @pytest.mark.parametrize('bad', [dict(held_out_score=np.nan), dict(held_out_score=False),
+                                dict(held_out_score=123.25),
                                 dict(n_train=999), dict(n_features_fitted=4), dict(fold=3),
                                 dict(n_held_out=1), dict(failure='broken')])
 def test_invalid_saved_fit_alone_is_repeated(example, bad):
@@ -106,7 +107,8 @@ def test_invalid_fit_and_write_failure_do_not_advance(example, monkeypatch):
     assert not len(example.checkpoint())
 
 
-def test_resume_preserves_the_first_estimate_for_each_view(example, monkeypatch):
+@pytest.mark.parametrize('altered', [np.nan, 0.375])
+def test_resume_preserves_the_first_estimate_for_each_view(example, monkeypatch, altered):
     x, y = example.data['reps']['a'], example.data['labels']
     calls = []
 
@@ -125,7 +127,21 @@ def test_resume_preserves_the_first_estimate_for_each_view(example, monkeypatch)
     saved = profile()
     assert 'baselines' not in saved and saved['mutual_info'] == 0.5 and len(calls) == 1
     ck = example.checkpoint()
-    assert ck.put(dict(saved, mutual_info=np.nan), **ck.keys()[0])
+    key = ck.keys()[0]
+    assert ck.put(dict(ck.get(**key), mutual_info=altered), **key)
     assert profile()['mutual_info'] == 1.0
     x[0, 0] += 1
     assert profile()['mutual_info'] == 1.5
+
+
+def test_complete_c01_record_from_different_labels_cannot_replace_a_fit(example):
+    expected = example.compute()
+    ck = example.checkpoint()
+    key = ck.keys()[1]
+    first = ck.get(**key)
+    example.data['labels'][0] += 3
+    changed = example.compute()
+    assert changed[1] != expected[1]
+    assert example.checkpoint().put(first, **key)
+    assert example.compute() == changed and example.calls == 11
+    assert example.compute() == changed and example.calls == 11

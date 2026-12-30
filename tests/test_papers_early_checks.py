@@ -250,6 +250,71 @@ def test_timeout_counts_only_verified_sequence_predictions(tmp_path, monkeypatch
         timeout_progress.sequences(tmp_path, 'flab_binding_adams')
 
 
+@pytest.mark.parametrize('change', ['none', 'attempt', 'prediction', 'unreadable'])
+def test_shared_flab_predictions_counted_once_when_stable(tmp_path, monkeypatch, capsys, change):
+    from experiments.papers import check_antibody_views, timeout_progress
+    from kirby.representations import protein
+
+    root = tmp_path / 'production'
+    tasks = ['flab_expression_adams', 'flab_binding_adams', 'flab_binding_koenig']
+    current = ledger.PapersLedger(root)
+    current.init(plan.build_rows(tasks), ledger.default_settings(root / 'cache', None), pointer=False)
+    claims = []
+    for i, task in enumerate(tasks):
+        unit = current.stage_of(current.row(task), 'reps')['units']['reps']
+        unit.update(status='running', job=f'arc:{i}:node:1', attempts=1)
+        claims.append(('arc', 'reps', task, 'reps', unit.copy(), 'active' if i == 2 else 'timeout'))
+    current.save()
+    monkeypatch.setattr(timeout_progress.job_status, '_checked_claims', lambda state: claims)
+    folder = root / 'cache' / 'prostt5_3di'
+    folder.mkdir(parents=True)
+    path = folder / f'checked_v2_{protein._seq_hash("AC")}.3di'
+    path.write_bytes(b'ac')
+    marker = path.with_suffix('.3di.sha256')
+    marker.write_bytes(protein._prediction_digest(path, ('ProstT5', 'AC'), b'ac'))
+
+    def samples(task, cache):
+        assert cache == root / 'cache'
+        if task == tasks[0]:
+            return ['AC', ' de '], ['FG', '']
+        assert task == tasks[1]
+        if change == 'attempt':
+            previous = current.stage_of(current.row(tasks[0]), 'reps')['units']['reps']
+            previous.update(attempts=2, job='arc:123:node:2')
+            current.save()
+        elif change == 'prediction':
+            new = folder / f'checked_v2_{protein._seq_hash("FG")}.3di'
+            new.write_bytes(b'ac')
+            new.with_suffix('.3di.sha256').write_bytes(
+                protein._prediction_digest(new, ('ProstT5', 'FG'), b'ac'))
+        elif change == 'unreadable':
+            path.write_bytes(b'xx')
+        return ['DE', 'ac'], ['DE', 'GH']
+
+    monkeypatch.setattr(check_antibody_views, '_sequences', samples)
+    assert timeout_progress.report(root) == (1 if change == 'unreadable' else 0)
+    out = capsys.readouterr().out
+    assert '2 confirmed timeouts' in out
+    assert tasks[2] not in out
+    if change == 'none':
+        assert out.count('1/3 unique sequences verified, 2 left') == 2
+        assert 'ProstT5 across 2 timed-out FLAb builds | 1/4 distinct sequences verified | 3 left' in out
+        assert 'Repeated requests for missing predictions 1' in out
+    else:
+        assert 'ProstT5 across' not in out
+        assert ('Check | 1' if change == 'unreadable' else 'Changed | FLAb') in out
+
+
+def test_shared_flab_rejects_different_inputs_or_results_for_one_key(tmp_path):
+    from experiments.papers.timeout_progress import _shared_predictions
+
+    first = ({'key': 'AC'}, {'key'})
+    with pytest.raises(ValueError, match='Different FLAb sequences'):
+        _shared_predictions(tmp_path, {'a': first, 'b': ({'key': 'DE'}, {'key'})})
+    with pytest.raises(ValueError, match='predictions changed'):
+        _shared_predictions(tmp_path, {'a': first, 'b': ({'key': 'AC'}, set())})
+
+
 def test_timeout_report_skips_active_and_changed_attempts(tmp_path, monkeypatch, capsys):
     from experiments.papers import timeout_progress as saved
 
@@ -368,6 +433,67 @@ def test_interrupted_diagnosis_keeps_observations_and_marks_missing_tasks(tmp_pa
     assert str(log) in out and log.read_bytes() == initial
 
 
+@pytest.mark.parametrize('change', ['none', 'old attempt', 'interrupted', 'new failure', 'old AC-SINS', 'tied'])
+def test_latest_antibody_check_per_task_without_combining_retry_proofs(tmp_path, capsys, monkeypatch, change):
+    import os
+    from experiments.papers import antibody_diagnostic as diag, retry_failed_searches as retry
+
+    root = tmp_path / 'run'
+    state = {'rows': {}}
+    details = {}
+    for task, title in diag.TASKS.items():
+        units = dict(search_f0=dict(status='failed', attempts=2, job='arc:345'))
+        state['rows'][task] = dict(stages=[dict(name='search_pruned', units=units)])
+        details[task] = (f'{diag.BEGIN}{title}\n{diag.IDENTITY}{task} | {diag.attempts(units)}\n'
+                         f'{title} | checked 1 of 1 failed outer folds\n')
+
+    def report(name, text, second):
+        path = root / 'logs' / name / 'check.log'
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+        stamp = 1_700_000_000 + second
+        os.utime(path, (stamp, stamp))
+        return path
+
+    old = report('check_ginkgo_old', ''.join(details.values()) + diag.FINISH + '\n', 10)
+    recent = details['ginkgo_acsins']
+    if change == 'new failure':
+        recent = recent.replace('checked 1 of 1', 'checked 0 of 1')
+        recent += 'Ginkgo AC-SINS | incomplete check on outer folds 0\n'
+    if change != 'interrupted':
+        recent += diag.FINISH + '\n'
+    newest = report('check_ginkgo_latest', recent, 10 if change == 'tied' else 20)
+    if change == 'old attempt':
+        state['rows']['ginkgo_hic']['stages'][0]['units']['search_f0']['job'] = 'arc:456'
+
+    def proofs(source, name):
+        if name == newest.parent.name:
+            return {}
+        tasks = ['ginkgo_hic', 'abcov_kd']
+        if change == 'old AC-SINS':
+            tasks.append('ginkgo_acsins')
+        return {(task, '0'): 'checked' for task in tasks}
+
+    monkeypatch.setattr(retry, '_proofs', proofs)
+    before = old.read_bytes(), newest.read_bytes()
+    early.progress(root, ledger.default_settings(root / 'cache', None), state=state)
+    out = capsys.readouterr().out
+    assert (old.read_bytes(), newest.read_bytes()) == before
+    if change == 'tied':
+        assert 'same modification time' in out and str(old) in out and str(newest) in out
+        assert '--check' not in out and '--apply' not in out
+        return
+    assert out.count('Ginkgo AC-SINS | checked') == 1
+    assert out.count('AbCoV KD | checked') == out.count('Ginkgo HIC | checked') == 1
+    assert 'Separate check | AbCoV KD, Ginkgo HIC | check_ginkgo_old' in out
+    assert ('final message missing' in out) == (change == 'interrupted')
+    assert ('failed attempts have changed for Ginkgo HIC' in out) == (change == 'old attempt')
+    assert ('checked 0 of 1' in out) == (change == 'new failure')
+    assert ('--check check_ginkgo_old' in out) == (change not in ('old attempt', 'old AC-SINS'))
+    assert '--check check_ginkgo_latest' not in out and '--apply' not in out
+    assert 'no complete fold check for AbCoV KD' not in out
+
+
 def test_only_a_changed_failed_original_affects_the_saved_diagnosis():
     from io import StringIO
     from experiments.papers import antibody_diagnostic as diagnosis
@@ -394,19 +520,20 @@ def test_all_failed_searches_can_use_the_remainder_of_one_allocation(
 
     root = tmp_path / 'run'
     (root / 'logs').mkdir(parents=True)
+    initial = set(root.iterdir())
     monkeypatch.setattr(early, 'session', lambda run: None)
     monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3300)
     checks = []
 
     def run(name, seconds, args, log, env):
         checks.append((name, seconds))
-        assert args == ['--run', str(root.resolve()), '--datasets', *diagnosis.TASKS]
+        assert args == ['--run', str(root.resolve()), '--datasets', *diagnosis.CHECKS]
         lines = []
-        for task, title in diagnosis.TASKS.items():
+        for task, title in diagnosis.CHECKS.items():
             if condition == 'missing' and task == 'abcov_kd':
                 continue
             lines.append(f'{diagnosis.BEGIN}{title}')
-            if task == 'abcov_kd':
+            if task in ('abcov_kd', 'abagym_Ang2'):
                 lines.append(f'No failed original {title} folds to inspect.')
             else:
                 lines.append(f'{title} | checked 5 of 5 failed outer folds')
@@ -423,7 +550,7 @@ def test_all_failed_searches_can_use_the_remainder_of_one_allocation(
     assert checks == [('check_ginkgo', 2999)]
     out = capsys.readouterr().out
     assert ('report saved' in out) == (condition == 'complete')
-    assert list(root.iterdir()) == [root / 'logs']
+    assert set(root.iterdir()) == initial
     monkeypatch.setattr(early, 'remaining_wall_s', lambda: early.RESERVE + 1)
     assert early.main(command) == 1 and len(checks) == 1
     assert 'WAIT' in capsys.readouterr().out
@@ -441,7 +568,7 @@ def test_failed_searches_report_keeps_independent_checks(tmp_path, monkeypatch, 
     def diagnostic(name, seconds, args, log, env):
         assert name == 'check_ginkgo'
         assert args == ['--run', str(root.resolve()), '--datasets',
-                        'ginkgo_acsins', 'ginkgo_hic', 'abcov_kd']
+                        'ginkgo_acsins', 'ginkgo_hic', 'abcov_kd', 'abagym_Ang2']
         log.write_text('Checking failed searches | Ginkgo HIC\n'
                        'Outer fold 2 | training samples\n  Inner fold 1 | groups\n'
                        '  Check | same views | No finite score for gp | constant predictions\n'
@@ -464,12 +591,46 @@ def test_failed_searches_report_keeps_independent_checks(tmp_path, monkeypatch, 
     assert 'AbCoV KD | incomplete check' in lines
 
 
+
+def test_allocation_summary_keeps_each_pruning_fold_after_the_earlier_fit(capsys):
+    from experiments.papers import antibody_diagnostic as diag
+
+    task = 'Ginkgo AC-SINS'
+    result = '10 views | 10 constant predictions | 0 finite Spearman | 0 other failures'
+    lines = [diag.BEGIN + task]
+    for fold in (0, 1, 2, 4):
+        lines += [f'Outer fold {fold} | checked 189 training samples | pruning folds',
+                  '  Inner fold 1 | 141 training samples | 48 validation samples',
+                  '  Current selection | 7/8 fits with finite Spearman | 1 with constant predictions',
+                  f'  Allocation check | {result}',
+                  f'Cannot check outer fold {fold} | No usable gp allocation scores on pruning fold 0']
+    lines += ['Outer fold 3 | checked 194 training samples | pruning folds',
+              '  Inner fold 1 | 141 training samples | 53 validation samples',
+              '  Current selection | 7/8 fits with finite Spearman | 1 with constant predictions',
+              f'  Allocation check | Inner fold 0 | {result}',
+              f'  Allocation check | Inner fold 1 | {result}', diag.FINISH]
+    assert early._failure_summary(iter(lines))
+    output = capsys.readouterr().out
+    report, complete = diag.read(iter(lines))
+    assert not complete
+    for text in (output, '\n'.join(report)):
+        assert text.count('Cannot check outer fold') == 4
+        assert text.count('10 constant predictions') == 6
+        for fold in (0, 1, 2, 4):
+            assert f'{task} | Cannot check outer fold {fold}' in text
+            assert f'{task} | Outer fold {fold} | Inner fold 1' not in text
+            assert f'{task} | Outer fold {fold} | Allocation check | {result}' in text
+        for inner in (0, 1):
+            assert f'{task} | Outer fold 3 | Allocation check | Inner fold {inner} | {result}' in text
+
+
 @pytest.mark.parametrize('exit_code', [0, 1, None])
 def test_augmentation_gets_remaining_time_after_independent_checks(
         tmp_path, monkeypatch, capsys, exit_code):
     root = tmp_path / 'production'
     check = tmp_path / 'isolated'
     (root / 'logs').mkdir(parents=True)
+    initial = set(root.iterdir())
     check.mkdir()
     calls = []
     monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3300)
@@ -508,10 +669,17 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
     else:
         assert '3/4 fits with finite Spearman' in report and 'current fit still fails on outer folds 3' in report
     assert ('report saved' in report) == (exit_code == 0)
-    assert list(root.iterdir()) == [root / 'logs']
+    assert set(root.iterdir()) == initial
     calls.clear()
+    solo = ['--run', str(root), '--only', 'ginkgo', '--use-remaining']
+    assert early.main(solo) == int(exit_code != 0)
+    assert calls == [('ginkgo', 2999)]
+    calls.clear()
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: early.RESERVE + 1)
+    assert early.main(solo) == 1
+    assert 'WAIT' in capsys.readouterr().out
     with pytest.raises(SystemExit):
-        early.main(['--run', str(root), '--only', 'ginkgo', '--use-remaining'])
+        early.main(['--run', str(root), '--only', 'ginkgo', 's01', '--use-remaining'])
     assert calls == []
 
 
@@ -619,3 +787,338 @@ def test_one_paper_check_can_retry_a_confirmed_timeout(tmp_path, monkeypatch, ca
     assert all(work['attempts'] == 0 for stage in row['stages'] for key, work in stage['units'].items()
                if key not in ('c01', 'reps'))
     assert all(p.read_bytes() == content for p, content in saved.items())
+
+
+@pytest.mark.parametrize('completed', [True, False])
+def test_ang2_only_does_not_supersede_other_reports(tmp_path, monkeypatch, capsys, completed):
+    from experiments.papers import antibody_diagnostic as diag
+
+    root = tmp_path / 'run'
+    other = root / 'logs' / 'check_ginkgo_earlier' / 'check.log'
+    other.parent.mkdir(parents=True)
+    other.write_text('earlier check')
+    monkeypatch.setattr(early, 'session', lambda run: None)
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3300)
+    calls = []
+
+    def run(name, seconds, args, log, env):
+        calls.append(args)
+        assert name == 'check_ginkgo' and seconds == 2999
+        assert log != other
+        lines = [diag.BEGIN + 'AbAgym Ang2']
+        if completed:
+            lines.extend(['AbAgym Ang2 | checked 1 of 1 failed outer folds', diag.FINISH])
+        log.write_text('\n'.join(lines) + '\n')
+        return 0 if completed else None
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', run)
+    assert early.main(['--run', str(root), '--only', 'ang2', '--use-remaining']) == int(not completed)
+    assert calls == [['--run', str(root.resolve()), '--datasets', 'abagym_Ang2']]
+    assert other.read_text() == 'earlier check'
+    out = capsys.readouterr().out
+    assert ('AbAgym Ang2 report saved' if completed else '--only ang2 --use-remaining') in out
+
+
+@pytest.mark.parametrize('key', ['c01', 'c04', 's01'])
+def test_keep_early_files_that_predate_the_record_of_feature_values(tmp_path, monkeypatch, capsys, key):
+    """A check that ran on 25 December has no record of its views and folds."""
+    import json
+    from copy import deepcopy
+
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', tmp_path / 'pointer')
+    root = tmp_path / 'production'
+    cfg = ledger.default_settings(root / 'cache', None)
+    cfg['experiments_search'] = 'pruned'
+    live = ledger.PapersLedger(root)
+    live.init(plan.build_rows([early.TASK]), cfg, pointer=False)
+    old = early.prepare(root)
+    current = early.see_every_kind.papers_ledger(old)
+    name, step, _ = next(job for job in early.CASES if job[-1] == key)
+    work = current.stage_of(current.row(name), step)['units'][key]
+    work.update(status='ok', rc=0, attempts=1)
+    current.save()
+    path = plan.result_file(old, step, name, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'_meta': {'result_version': 'earlier'}} if key == 'c01'
+                               else {'per_fold' if key == 'c04' else 'folds': [1, 2, 3, 4, 5]}))
+    before = {p: p.read_bytes() for p in (path, current.path, old / ledger.SETTINGS_NAME,
+                                          live.path, root / ledger.SETTINGS_NAME)}
+    capsys.readouterr()
+    early.progress(root, cfg)
+    message = capsys.readouterr().out
+    assert key + ' ok' not in message and 'feature values and folds' in message
+    assert list(tmp_path.glob('check_early_*')) == [old]
+    with pytest.raises(ValueError, match='No earlier separate check'):
+        early.prepare(root, existing=True)
+    separate = early.prepare(root)
+    assert separate != old and separate.parent == old.parent
+    assert early.prepare(root, existing=True) == separate
+    assert early.prepare(root) == separate
+    copy = early.see_every_kind.papers_ledger(separate)
+    assert copy.stage_of(copy.row(name), step)['units'][key]['status'] == 'pending'
+    assert all(p.read_bytes() == value for p, value in before.items())
+    assert not ledger.CURRENT_PAPERS_FILE.exists()
+    changed = deepcopy(cfg)
+    changed['searches']['pruned']['augmentation'] = ['capped', 'uncapped']
+    changed['searches']['fast']['augmentation'] = ['uncapped']
+    assert early._check_root(root, changed) == separate
+
+
+def test_incomplete_or_bad_new_check_cannot_hide_behind_another_directory(
+        tmp_path, monkeypatch, capsys):
+    import json
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', tmp_path / 'pointer')
+    root = tmp_path / 'production'
+    cfg = ledger.default_settings(root / 'cache', None)
+    cfg['experiments_search'] = 'pruned'
+    live = ledger.PapersLedger(root)
+    live.init(plan.build_rows([early.TASK]), cfg, pointer=False)
+    old = early.prepare(root)
+    current = early.see_every_kind.papers_ledger(old)
+    name, step, key = early.TASK, 'paper3', 's01'
+    work = current.stage_of(current.row(name), step)['units'][key]
+    work.update(status='ok', rc=0, attempts=1)
+    current.save()
+    path = plan.result_file(old, step, name, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for payload in (None, '{', json.dumps({}), json.dumps({'direct_inputs': {}})):
+        if payload is not None:
+            path.write_text(payload)
+        assert early.prepare(root) == old
+        early.progress(root, cfg)
+        msg = capsys.readouterr().out
+        assert 's01 ok' not in msg and 'check saved result' in msg
+    assert list(tmp_path.glob('check_early_*')) == [old]
+
+
+def test_both_private_distance_checks_must_match_the_main_folds(tmp_path, monkeypatch, capsys):
+    import json
+    from copy import deepcopy
+    from _papers_search_fixture import write_scores
+    from test_papers_direct_inputs import example
+    from experiments.papers import training_views
+
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', tmp_path / 'pointer')
+    task = early.TASK
+    root = tmp_path / 'production'
+    cfg = ledger.default_settings(root / 'cache', None)
+    cfg['experiments_search'] = 'pruned'
+    live = ledger.PapersLedger(root)
+    live.init(plan.build_rows([task]), cfg, pointer=False)
+    live.load()
+    folder = early.prepare(root)
+    current = early.see_every_kind.papers_ledger(folder)
+    paths = {}
+    for step, key in [('paper2', 'c04'), ('paper3', 's01')]:
+        work = current.stage_of(current.row(task), step)['units'][key]
+        work.update(status='ok', rc=0, attempts=1)
+        paths[key] = plan.result_file(folder, step, task, key)
+        paths[key].parent.mkdir(parents=True, exist_ok=True)
+    current.save()
+
+    def write(change=None):
+        for key, path in paths.items():
+            report, inputs = example(task, key)
+            report.update(dataset=task, result_status='ok')
+            report['input_fingerprint'].update(n_samples=50, n_splits=5)
+            learned = example(task, 's01')[0]['folds'][0]['training_views']
+            if key == 'c04':
+                report['per_fold'] = [dict(training_views=deepcopy(learned),
+                                           training_view_widths=dict.fromkeys(learned, 2048))
+                                      for _ in range(5)]
+            if change == 'labels':
+                inputs['labels_sha256'] = '2' * 64
+            elif change == 'features':
+                inputs['views_sha256'][next(iter(inputs['views_sha256']))] = '2' * 64
+            elif change == 'samples':
+                inputs['splits'][3]['heldout_sha256'] = '2' * 64
+            elif change == 'training':
+                record = report['folds' if key == 's01' else 'per_fold'][3]
+                record['training_views']['graph_kernel']['values_sha256'] = '8' * 64
+            path.write_text(json.dumps(report))
+
+    # Use the saved input records without a second set of test predictions.
+    def read(self, path, name, step, key):
+        assert self.root == folder
+        result = json.loads(path.read_text())
+        training_views.check_saved_inputs(self, task, key, result, self.settings())
+        return result
+
+    monkeypatch.setattr(ledger.PapersLedger, 'read_result', read)
+    write()
+    assert set(early.compare_distances(root, folder)) == set(paths)
+    assert 'matched 0 of 5' in capsys.readouterr().out
+    for fold in range(5):
+        write_scores(root, task, 'pruned', fold, winners=True)
+        live.stage_of(live.row(task), 'search_pruned')['units'][f'search_f{fold}']['status'] = 'ok'
+    live.save()
+    before = {p: p.read_bytes() for p in (current.path, live.path, root / ledger.SETTINGS_NAME)}
+    assert set(early.compare_distances(root, folder)) == set(paths)
+    assert 'matched 5 of 5' in capsys.readouterr().out
+    for change in ('labels', 'features', 'samples', 'training'):
+        write(change)
+        with pytest.raises(ValueError, match='Different'):
+            early.compare_distances(root, folder)
+    write()
+    assert all(p.read_bytes() == data for p, data in before.items())
+    current.stage_of(current.row(task), 'paper3')['units']['s01']['rc'] = 1
+    current.save()
+    with pytest.raises(ValueError, match='private hERG Ki s01'):
+        early.compare_distances(root, folder)
+
+
+def test_two_distance_checks_read_both_results_after_the_views(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(early, 'session', lambda source: None)
+    monkeypatch.setattr(early, 'prepare', lambda source: tmp_path)
+    monkeypatch.setattr(early, 'run_one', lambda root, job, seconds: not calls.append(job[2]))
+
+    def compare(source, root):
+        assert source == root == tmp_path
+        calls.append('compare')
+        return {
+            'c04': dict(dataset_metric_name='rmse', methods={
+                'deeplift': dict(similarity=dict(unweighted_dataset_metric=0.68, weighted_dataset_metric=0.73))
+            }),
+            's01': dict(by_rep={'example': {'cosine': {'sac_rho_mean': None},
+                                            'manhattan': {'sac_rho_mean': 0.4}}})
+        }
+
+    monkeypatch.setattr(early, 'compare_distances', compare)
+    args = ['--run', str(tmp_path), '--only', 'c04', 's01']
+    assert early.main(args) == 0 and calls == ['reps', 's01', 'c04', 'compare']
+    report = capsys.readouterr().out
+    assert 'without weights 0.68 | with weights 0.73' in report
+    assert 'mean held-out Spearman undefined' in report and 'mean held-out Spearman 0.4' in report
+    calls.clear()
+    monkeypatch.setattr(early, 'run_one', lambda root, job, seconds: job[2] != 's01')
+    assert early.main(args) == 1 and not calls
+
+
+@pytest.mark.parametrize('kept', [(5, 5), (0, 5), (5, 0), (0, 0)])
+def test_added_features_needs_own_request_and_cannot_replace_four_examples(tmp_path, monkeypatch, capsys, kept):
+    import hashlib
+    import json
+    import sqlite3
+    from experiments.papers import check_augmentation as check
+
+    root = tmp_path / 'isolated'
+    current = ledger.PapersLedger(root)
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['worker_smoke'] = True
+    settings['open']['search_pruned'] = True
+    current.init(plan.build_rows([early.TASK]), settings, pointer=False)
+    current.stage_of(current.row(early.TASK), 'search_pruned')['units']['search_f0']['status'] = 'ok'
+    current.save()
+    (root / 'logs').mkdir(exist_ok=True)
+    before = {p: p.read_bytes() for p in (current.path, root / ledger.SETTINGS_NAME)}
+    source = {'fold': 0, 'metric': 'rmse'}
+    import numpy as np
+    source['input_record'] = dict(fold=0, widths={'view': 10},
+                                  general={'aug_conditions': ['none']}, distance={'aug_conditions': ['none']})
+    inputs = {k: np.zeros((2, 7)) for k in check.aug.donors(early.TASK)}
+    donor = check.selected_features.PREFIX + next(iter(inputs))
+    monkeypatch.setattr(check, 'evidence', lambda root: dict(
+        revision='ab123456', files={'file': 'sha'}, machine='x86_64', version='3.11', versions={'torch': '2.2.2'}))
+    monkeypatch.setattr(early, 'session', lambda source: None)
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3600)
+    monkeypatch.setattr(check.pruned_winners, 'load', lambda *a, **k: source)
+    seen = []
+
+    def examples(name, limit, args, log, env):
+        assert name == 'check_augmentation' and limit == 3299
+        assert env['KIRBY_PAPERS_RUN'] == str(root)
+        assert env['KIRBY_STANDARD_PRUNED'] == '1' and env['CUDA_VISIBLE_DEVICES'] == ''
+        assert log.parent.name.startswith('check_added_features_')
+        log.write_text('complete')
+        _environment(log.parent)
+        seen.append(log.parent)
+        results = []
+        for method in check.aug.METHODS:
+            grid = check.added_grid()
+            folder = log.parent / f'svm_{method}'
+            folder.mkdir()
+            actual = dict(source['input_record'], **check.aug.inputs(early.TASK, method, inputs, 2))
+            digest = check._request(folder, actual, grid)
+            db = check.full_budget._database(folder, early.TASK, 5, 0)
+            db.parent.mkdir()
+            with sqlite3.connect(db) as conn:
+                conn.execute('CREATE TABLE results(model TEXT, aug_strategy TEXT, score_mean REAL)')
+                conn.execute('INSERT INTO results VALUES (?,?,.75)', ('svm', method))
+            extra = kept[check.aug.METHODS.index(method)]
+            data = dict(model='svm', method=method, metric='rmse', score=.75, budget=10,
+                        features=10 if method == 'capped' else 10 + extra, added=extra,
+                        db=str(db), configuration=grid, admission_scores={'0': -.9, '5': -.8 if extra else -.9})
+            features = {donor: extra, 'view': data['features'] - extra} if extra else {'view': 10}
+            indexes = [[name, list(range(n))] for name, n in features.items()]
+            data.update(features_by_rep=features, feature_signature=indexes, inputs=actual['augmentation'],
+                        selection_sha256=check.selected_features.signature_id(indexes))
+            data['verified_sha256'] = check._digest([digest, data, hashlib.sha256(db.read_bytes()).hexdigest()])
+            (folder / 'check.json').write_text(json.dumps(data))
+            results.append(data)
+        assert not check.progress(root, log.parent)
+        for bad in (dict(added=5 - kept[0]), dict(budget=500), dict(features=30), dict(admission_scores={'0': -.4}),
+                    dict(admission_scores={'0': -.9, '5': -.91 if kept[0] else -.7}),
+                    dict(configuration={'budgets': [100]}),
+                    dict(feature_signature=[[donor, [0, 1, 2, 3, 5]], ['view', [0, 1, 2, 3, 4]]])):
+            with pytest.raises(ValueError):
+                check._verify_final(root, log.parent, settings, source, [dict(results[0], **bad), results[1]])
+        # A stopped comparison once left both checks on disk. Verify those
+        # records in place, even when the capped fit kept no added features.
+        original_files = {p: p.read_bytes() for p in log.parent.rglob('*') if p.is_file()}
+        assert check.review_added(root, log.parent, revision='ab123456') == results
+        with pytest.raises(ValueError, match='original code'):
+            check.review_added(root, log.parent, revision='wrong')
+        assert {p: p.read_bytes() for p in log.parent.rglob('*') if p.is_file()} == original_files
+        uncapped = results[1]
+        bad_inputs = {k: v + 1 for k, v in inputs.items()}
+        changed = dict(source['input_record'], **check.aug.inputs(early.TASK, 'uncapped', bad_inputs, 2))
+        request = log.parent / 'svm_uncapped' / 'request.json'
+        previous = request.read_bytes()
+        request.write_text(json.dumps(dict(inputs=changed, configuration=grid)))
+        try:
+            with pytest.raises(ValueError, match='donor inputs'):
+                check._comparison(log.parent, source, [
+                    results[0], dict(uncapped, inputs=changed['augmentation'])])
+        finally:
+            request.write_bytes(previous)
+        assert not (log.parent / 'comparison.json').exists()
+        check._verify_final(root, log.parent, settings, source, results)
+        return 0
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', examples)
+    flags = ['--run', str(tmp_path), '--check', str(root), '--only', 'added-features', '--use-remaining']
+    assert early.main(flags) == 0
+    output = capsys.readouterr().out
+    assert '2/2 feature checks' in output
+    for name, count in zip(check.aug.METHODS, kept):
+        assert (f'  {name} | kept the original features' in output) == (count == 0)
+    folder, = seen
+    assert check.progress(root, folder)
+    assert not check.progress(root)  # The four original examples still have their own review.
+
+    def unexpected(*a, **kw):
+        pytest.fail('An existing added-feature check must never start a fresh fit by accident')
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', unexpected)
+    saved = {p: p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+    assert early.main(flags) == 0
+    assert early.main(flags + ['--resume-augmentation', folder.name]) == 0
+    assert 'verified again' in capsys.readouterr().out
+    assert {p: p.read_bytes() for p in folder.rglob('*') if p.is_file()} == saved
+    source['fold'] = 1
+    assert early.main(flags) == 1
+    assert 'original search' in capsys.readouterr().out
+    source['fold'] = 0
+    (folder / 'comparison.json').rename(tmp_path / 'earlier.json')
+    assert early.main(flags) == 1
+    assert '--resume-augmentation ' + folder.name in capsys.readouterr().out
+    assert list((root / 'logs').glob('check_added_features_*')) == [folder]
+
+    common = ['--run', str(tmp_path), '--check', str(root)]
+    assert early.main(common + ['--only', 'augmentation', '--resume-augmentation', folder.name]) == 1
+    assert 'previous check_augmentation_ directory' in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        early.main(common + ['--only', 'added-features', 'augmentation'])
+    assert len(seen) == 1
+    assert all(p.read_bytes() == old for p, old in before.items())

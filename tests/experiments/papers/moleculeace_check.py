@@ -43,12 +43,23 @@ def source_hashes(directory):
     return {p.name: pair_checkpoints._file(p) for p in benchmark.sources(directory)}
 
 
+def _appledouble(path, expected):
+    """macOS writes binary metadata beside each copied target on external drives."""
+    if (not path.name.startswith('._') or path.with_name(path.name[2:]) not in expected
+            or path.is_symlink() or not path.is_file()):
+        return False
+    with path.open('rb') as stream:
+        return stream.read(8) == bytes.fromhex('0005160700020000')
+
+
 def private_files(directory):
     """Check the names without reading molecular data during job allocation."""
     if directory.parent.is_symlink() or directory.is_symlink() or not directory.is_dir():
         raise ValueError('Waiting for the 30 checked MoleculeACE files. Use paper3-start --moleculeace-check.')
     paths = benchmark.sources(directory)
-    if {p for p in directory.glob('*.csv') if p.name != 'datasets.csv'} != set(paths):
+    expected = set(paths)
+    if {p for p in directory.glob('*.csv')
+            if p.name != 'datasets.csv' and not _appledouble(p, expected)} != expected:
         raise ValueError(f'Unexpected CSV files in {directory}')
     for path in paths:
         if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1 or not path.stat().st_size:
@@ -96,11 +107,13 @@ def saved_progress(root, settings):
     directory = root / 'comparisons' / 'moleculeace_benchmark'
     files, checked = _verified_sources(directory, settings.get('moleculeace_check'))
     inputs = {p.stem: checked[p.name] for p in files}
-    partial = Path(str(plan.result_file(root, 'paper3', NAME, UNIT)) + '.partial.jsonl')
+    output = plan.result_file(root, 'paper3', NAME, UNIT)
+    partial = Path(str(output) + '.partial.jsonl')
+    fold_file = Path(str(output) + '.folds.jsonl')
     if partial.is_symlink() or (partial.exists() and
             (not partial.is_file() or partial.stat().st_nlink != 1)):
         raise ValueError(f'Expected a private MoleculeACE progress file at {partial}')
-    count = 0
+    saved = {}
     if partial.exists():
         from experiments.noise import cliff_rules as cr
         from experiments.opig_moleculeace_cliff_check import read_partial
@@ -111,9 +124,17 @@ def saved_progress(root, settings):
         if (before.st_ino, before.st_size, before.st_mtime_ns) != (
                 after.st_ino, after.st_size, after.st_mtime_ns):
             raise ValueError('MoleculeACE progress changed during the check. Read the latest count.')
-        count = len(saved)
+    count = len(saved)
     left = len(inputs) - count
     detail = f'{left} targets left' if left else 'final comparison still needs verification'
+    if left and (fold_file.exists() or fold_file.is_symlink()):
+        from collections import Counter
+        from experiments.opig_moleculeace_cliff_check import FoldProgress
+        progress = FoldProgress(fold_file, inputs)
+        remaining = Counter(name for name, _ in progress.records if name not in saved)
+        if remaining:
+            totals = ', '.join(f'{name} {n}/5' for name, n in sorted(remaining.items()))
+            detail += f' | saved folds on unfinished targets before checking splits | {totals}'
     return f'MoleculeACE | {count} of {len(inputs)} targets saved on all five training folds | {detail}'
 
 

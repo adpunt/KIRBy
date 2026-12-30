@@ -47,16 +47,34 @@ def remaining_wall_s():
     end = os.environ.get('SLURM_JOB_END_TIME', '')
     if end.isdigit() and int(end) > 0:
         return max(0., int(end) - time.time())
+    # Asking for the array parent by its numeric job ID can return every
+    # element, even when this process has that same numeric job ID.
+    parent = os.environ.get('SLURM_ARRAY_JOB_ID')
+    task = os.environ.get('SLURM_ARRAY_TASK_ID')
+    if parent is not None or task is not None:
+        if not (parent and parent.isdigit() and task and task.isdigit() and jid.isdigit()):
+            return None
+        query, fields = f'{parent}_{task}', '%A|%L'
+    else:
+        query, fields = jid, '%L'
     try:
-        r = subprocess.run(['squeue', '-h', '-j', jid, '-o', '%L'],
+        r = subprocess.run(['squeue', '-h', '-j', query, '-o', fields],
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    txt = r.stdout.strip().splitlines()
-    txt = [t for t in txt if t and not t.startswith('CLUSTER')]
-    if r.returncode != 0 or not txt:
+    times = [line.strip() for line in r.stdout.splitlines()
+             if line.strip() and not line.strip().startswith('CLUSTER')]
+    if r.returncode != 0 or len(times) != 1:
         return None
-    return parse_slurm_time(txt[-1].strip())
+    value = times[0]
+    if parent:
+        number, _, value = value.partition('|')
+        if number.strip() != jid:
+            return None
+        value = value.strip()
+    if not re.fullmatch(r'(?:(?:[0-9]+-)?[0-9]+:)?[0-5]?[0-9]:[0-5]?[0-9]', value):
+        return None
+    return parse_slurm_time(value)
 
 
 def parse_slurm_time(s):

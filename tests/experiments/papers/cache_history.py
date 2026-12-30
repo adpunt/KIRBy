@@ -64,12 +64,44 @@ def _worker_headers(path, *, combined):
     return headers, _LIMIT if truncated else _NO_HEADER
 
 
+def array_log(root, cluster, job_id):
+    """The original study owns Slurm output. Link this launch to its Papers run."""
+    if cluster not in ('arc', 'htc') or not re.fullmatch(r'[0-9]+', job_id):
+        raise ValueError('Expected an individual Slurm allocation ID')
+    return Path(root) / 'logs' / 'array_workers' / f'{cluster}_{job_id}.out'
+
+
+def interactive_log(root, cluster, job_id):
+    """Identify an interactive worker during and after its calculation."""
+    if cluster != 'arc' or not re.fullmatch(r'[0-9]+', job_id):
+        raise ValueError('Expected an ARC allocation ID')
+    return Path(root) / 'logs' / 'interactive_workers' / f'{cluster}_{job_id}.out'
+
+
+def array_workers(root, jobs):
+    """Find active array workers between claims without counting pending assignments."""
+    for job in jobs:
+        raw = job.get('allocation_id')
+        if not raw or job['state'] in ('PD', 'PENDING'):
+            continue
+        path = array_log(root, job['cluster'], raw)
+        if path.exists():
+            yield job['cluster'], raw
+
+
 def _revision(logs, root, task, job, known, unknown=None):
     match = _JOB.fullmatch(str(job))
     reason = 'unrecognized job identifier'
     if match:
         cluster, job_id, host = match.groups()
         paths = [logs / f'{name}_{job_id}.out' for name in ('kp', f'kp_{cluster}', f'kp_{task}')]
+        array = array_log(root, cluster, job_id)
+        if array.parent.resolve() == array.parent:
+            paths.append(array)
+        if cluster == 'arc':
+            interactive = interactive_log(root, cluster, job_id)
+            if interactive.parent.resolve() == interactive.parent:
+                paths.append(interactive)
         combined = logs.parent / 'ledger_workers' / f'kl_{job_id}.out'
         revisions, reasons = set(), set()
         for path in (*paths, combined):

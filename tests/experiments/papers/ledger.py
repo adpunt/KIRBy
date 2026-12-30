@@ -455,6 +455,7 @@ class PapersLedger(L_mod.Ledger):
         self._ended_workers = {}
         self._timeout_seconds = {}
         self._deferred_retries = set()
+        self._shorter_wall = None
 
     def check_ended_workers(self, listed):
         """Query accounting before taking the lock. First builds never retry."""
@@ -913,12 +914,50 @@ class PapersLedger(L_mod.Ledger):
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             return False
 
+    def _shorter_arc_limit(self, job):
+        """Prefer work that cannot fit the shorter requests on this run.
+
+        The job names give requested seconds. Only fits_wall, with this
+        allocation's remaining time, can allow a calculation to start.
+        """
+        if os.environ.get('SLURM_JOB_PARTITION') != 'long' or not job.startswith('arc:'):
+            return None
+        from experiments.papers import worker_queue
+
+        name = worker_queue.prefix(self.root)
+        jid = job.split(':')[1]
+        requests = {}
+        for number, state, label in L_mod.arc_papers_workers() or ():
+            if not label.startswith(name):
+                continue
+            seconds = label[len(name):]
+            if not seconds.isdecimal() or number in requests:
+                return None
+            requests[number] = (state, int(seconds))
+        state, own = requests.get(jid, (None, 0))
+        if state != 'RUNNING':
+            return None
+        shorter = max((s for _, s in requests.values() if 0 < s < own), default=0)
+        threshold = worker_queue.usable_seconds(shorter)
+        return threshold if 0 < threshold < self._wall_end - time.monotonic() else None
+
     def claim(self, job, host, dataset=None, mem_gb=None, stage_name=None, only_unit=None):
         # A short general job should try other available work before using
         # another attempt on a calculation that already ran longer. The last
         # attempt's elapsed time says nothing about how much work was saved.
         # Keep this preference until work_row selects the actual unit.
         self._deferred_retries.clear()
+        self._shorter_wall = None
+        if (not dataset and not stage_name and not only_unit and self._wall_end is not None
+                and self.worker_device == 'cpu' and mem_gb is not None and mem_gb < P.OP.MEM_GB['big']
+                and not os.environ.get('KIRBY_VIEW_REQUEST')):
+            self._shorter_wall = self._shorter_arc_limit(job)
+            if self._shorter_wall is not None:
+                chosen = self._claim_ready(job, host, dataset, mem_gb, stage_name, only_unit)
+                if chosen is not None:
+                    return chosen
+                # No eligible work needs the longer limit. Try the normal order.
+                self._shorter_wall = None
         if (not dataset and not stage_name and not only_unit and self._wall_end is not None
                 and self.worker_device == 'cpu' and self._timeout_seconds):
             left = self._wall_end - time.monotonic()
@@ -1073,7 +1112,10 @@ class PapersLedger(L_mod.Ledger):
                      or (stage['units'][k].get('job'), stage['name'], k) not in self._deferred_retries]
         if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
             first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
-            return first or units
+            units = first or units
+        if self._shorter_wall is not None and not only_unit:
+            units = [key for key in units
+                     if self.required_wall(row, name, key) >= self._shorter_wall]
         return units
 
     def needs_clean_folds(self, row, step):
@@ -1134,6 +1176,11 @@ class PapersLedger(L_mod.Ledger):
                     return f'Different labels, groups or views across standard pruned folds for {ds}'
                 identity = fingerprint
         return None
+
+    def moleculeace_inputs(self):
+        """Check production files on every claim. A preview can check its private copy."""
+        return (self.root / 'comparisons' / 'moleculeace_benchmark',
+                self.settings(False).get('moleculeace_check'))
 
     def unit_hold_reason(self, row, stage, unit_key, *, clean_checked=False, later_id=None):
         """Why this ONE unit may not start now, or None.
@@ -1241,8 +1288,7 @@ class PapersLedger(L_mod.Ledger):
             if unit_key == 'opig_moleculeace_cliff_check' and not self._settings.get('paper3_smoke'):
                 from experiments.papers.moleculeace_check import checked_sources
                 try:
-                    checked_sources(self.root / 'comparisons' / 'moleculeace_benchmark',
-                                    self._settings.get('moleculeace_check'))
+                    checked_sources(*self.moleculeace_inputs())
                 except (OSError, ValueError) as exc:
                     return str(exc)
             if unit_key == P.RECOVERY:
@@ -1493,6 +1539,10 @@ class PapersLedger(L_mod.Ledger):
             paper3_results.validate_result(path, name, key, data, settings, reduced_search_ids=reduced_ids)
         else:
             raise ValueError(f'Unknown result for {step} {key}')
+        if ((step, key) in (('paper2', 'c01'), ('paper2', 'c04'), ('paper3', 's01'))
+                and not data.get('skipped') and data.get('result_status') != 'skipped'):
+            from experiments.papers import training_views
+            training_views.check_saved_inputs(self, name, key, data, settings)
 
     def read_result(self, path, name, step, key, *, first_files=None):
         if self.first_noise(step, key):

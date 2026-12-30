@@ -22,7 +22,7 @@ from experiments.papers import (audit, early_experiments, enable_augmentation,
 from slurm_scripts import queue_ledgers as queue
 
 
-def _preview(current, settings, retries, additions=None):
+def _preview(current, settings, retries, additions=None, *, moleculeace=None):
     """Evaluate the same timeouts on a private copy of the saved work."""
     class ReadOnly(audit.Snapshot):
         def settings(self, reload=True):
@@ -30,6 +30,11 @@ def _preview(current, settings, retries, additions=None):
 
         def unit_runnable(self, unit):
             return id(unit) in retry_ids or super().unit_runnable(unit)
+
+        def moleculeace_inputs(self):
+            if moleculeace is not None:
+                return moleculeace
+            return super().moleculeace_inputs()
 
     reader = ReadOnly(current.root)
     reader._settings = settings
@@ -73,6 +78,8 @@ def _failure_message(unit):
 
 
 def _counts(current, checked, ready, *, summary=False):
+    from experiments.papers import recover_search_summary as recovery
+
     progress = {}
     failed = {}
     for task, row in current.state['rows'].items():
@@ -103,7 +110,10 @@ def _counts(current, checked, ready, *, summary=False):
         states = Counter()
         for key in keys:
             unit = units[key]
-            if not summary:
+            if step == recovery.STEP and recovery.winner_failure(current.root, task, key, unit):
+                print(f'Check | {task} {key} | error saving the winning settings. '
+                      'Use --original-folds to verify the scores before any retry.')
+            elif not summary:
                 messages.setdefault(_failure_message(unit), []).append(key)
             attempts = unit.get('attempts')
             if type(attempts) is not int or attempts < 1:
@@ -126,11 +136,11 @@ def _counts(current, checked, ready, *, summary=False):
             print(f'  Saved error | {", ".join(names)} | {message}')
 
 
-def _warnings(live, checked, jobs, *, track=False, details=False, summary=False):
+def _warnings(live, checked, jobs, *, track=False, details=False, summary=False, read_at=None):
     if track or details or summary:
         active = {id(unit) for _, _, _, _, unit, status, *_ in checked if status == 'active'}
         job_progress.report(live.root, live.state, jobs, record=track, details=details,
-                            active_ids=active, brief=summary)
+                            active_ids=active, brief=summary, read_at=read_at)
         return
     allocations = {(job['cluster'], job['id']): job for job in jobs}
     now = int(time.time())
@@ -139,7 +149,8 @@ def _warnings(live, checked, jobs, *, track=False, details=False, summary=False)
         if status != 'active':
             continue
         stage = live.stage_of(live.row(task), step)
-        flags, info = job_progress._unit(live.root, task, stage, key, unit, allocations, now, False)
+        flags, info = job_progress._unit(live.root, task, stage, key, unit, allocations, now, False,
+                                         read_at=read_at)
         for label in flags:
             warnings.setdefault(label, []).append(info[1].split(' job ')[-1].split()[0])
     for label, ids in warnings.items():
@@ -158,11 +169,12 @@ def _coverage(current, ready, waiting, title):
     return sum(left)
 
 
-def _first(current, jobs, retries, waiting, prefix, *, combined=False, paused=None):
-    """Preview each paper independently. Recount priorities for each proposed plan."""
+def _early_plan(current, retries, experiments):
+    """Preview the named experiments without closing anything already open."""
     cfg = current.settings(False)
     issues = []
-    for paper, keys in early_experiments.AVAILABLE.items():
+    added = []
+    for paper, keys in experiments.items():
         if cfg['open'].get(paper):
             continue
         present = [key for key in keys if any(
@@ -170,11 +182,29 @@ def _first(current, jobs, retries, waiting, prefix, *, combined=False, paused=No
             for step in row['stages'] if step['name'] == paper)]
         if present:
             try:
+                earlier = early_experiments.chosen(cfg, paper)
                 cfg = paper_start.proposal(current, paper, only=present)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 issues.append(f'Paper {paper[-1]} | cannot preview the first experiments | {exc}')
                 continue
+            added.extend(key.upper() for key in present if key not in earlier)
             current = _preview(current, cfg, retries)
+    return current, issues, added
+
+
+def _first(current, jobs, retries, waiting, prefix, *, combined=False, paused=None):
+    """Recheck priorities for each possibility using the same waiting jobs."""
+    distances, problems, added = _early_plan(current, retries, {'paper2': ('c04',), 'paper3': ('s01',)})
+    current, issues, _ = _early_plan(current, retries, early_experiments.AVAILABLE)
+    cfg = current.settings(False)
+    if problems:
+        print('Distance comparison preview unavailable | ' + ' | '.join(problems))
+    elif added and (issues or distances.settings(False) != cfg):
+        # Opening even one experiment can change which other work has priority.
+        work = list(queue.papers_candidates(distances, distances.settings(False), jobs))
+        searches = 'with capped and uncapped Pruned' if combined else 'with current searches'
+        title = f"Adding only {' and '.join(added)} {searches}"
+        _coverage(distances, work, waiting, prefix + title)
     eligible = list(queue.papers_candidates(current, cfg, jobs))
     if not combined:
         counts = Counter(key for _, step, key in eligible
@@ -204,7 +234,7 @@ def _first(current, jobs, retries, waiting, prefix, *, combined=False, paused=No
             available = list(queue.papers_candidates(held, held_cfg, jobs))
             _coverage(held, available, waiting,
                       prefix + title + ' with searches paused for ' + ', '.join(paused))
-    return issues
+    return list(dict.fromkeys([*problems, *issues]))
 
 
 def _augment(current, label, fast_uncapped=False):
@@ -277,17 +307,8 @@ def _apply_line(worker_repo, root, settings, token):
 
 
 def _worker_paths():
-    """Include the shared launch scripts, experiment entry points and model code."""
-    return ('setup.sh', 'tests/precompute_reps.py', 'scripts/build_pretraining_molecule_list.py',
-             'tests/slurm_scripts/papers_worker.sh', 'tests/slurm_scripts/ledgers_worker.sh',
-             'tests/slurm_scripts/papers_views.py', 'tests/slurm_scripts/queue_ledgers.py',
-             'tests/experiments/decided_grid.json', ':(glob)tests/experiments/*.py',
-             'tests/experiments/papers/*.py', 'tests/experiments/orchestrate/*.py',
-             'tests/experiments/pretrain_rep/*.py', 'tests/experiments/feature_selectors/*.py',
-             'tests/experiments/complexity/*.py', 'tests/experiments/similarity/*.py',
-             'tests/experiments/similarity_metrics/*.py',
-             'tests/experiments/noise/*.py', 'tests/experiments/cliffs/*.py',
-             'src/kirby/*.py', 'src/noise_inject/*.py')
+    from slurm_scripts.papers_install import worker_paths
+    return worker_paths()
 
 
 def _git(directory, *args):
@@ -305,28 +326,44 @@ def _worker_code(worker_repo, run=None):
         print(f'Code | report {preview[:8]} | waiting jobs from {worker_repo} at {actual[:8]}')
         changes = _git(worker_repo, 'diff', '--no-ext-diff', '--name-only', preview, '--', *paths)
         local = _git(here, 'diff', '--no-ext-diff', '--name-only', 'HEAD', '--', *paths)
-    except (OSError, subprocess.SubprocessError):
-        print('Check | Could not compare the report with the checkout used by waiting jobs.')
+        from slurm_scripts import papers_install
+        # Only the exact installed checkout can attest to a preserved module.
+        # A different reporting checkout still needs a separate review.
+        extras = set()
+        for repo in dict.fromkeys((here.resolve(), Path(worker_repo).resolve())):
+            extra = _git(repo, 'ls-files', '--others', '-z', '--', *paths)
+            extras.update(papers_install.reviewed_extra_files(repo, extra.split('\0')))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'Check | Could not compare the report with the checkout used by waiting jobs. {exc}')
         return False
-    different = set(changes.splitlines() + local.splitlines())
+    different = set(changes.splitlines() + local.splitlines()) | extras
     if (different and run is not None and preview == actual
             and Path(worker_repo).resolve() == here.resolve()):
-        from slurm_scripts import papers_install
-        if different <= papers_install.PRETRAINING:
+        if different <= papers_install.PRETRAINING | {papers_install.QUEUE_PLAN} | extras:
             try:
                 count = papers_install.verify(here.resolve(), Path(run).resolve(), actual)
             except (ValueError, OSError, subprocess.SubprocessError):
                 pass
             else:
                 if count == len(different):
-                    print(f'Code matches the installation report with {count} preserved pretraining files.')
+                    print(f'Code matches the installation report with {count} preserved local files.')
                     return True
     if different:
         print(f'Check | {len(different)} files differ from the reviewed code. '
               f'Check {", ".join(sorted(different)[:3])}.')
         return False
-    print('The tracked Papers job files checked match. Jobs already running can use earlier code.')
+    print('The Papers job files checked match. Jobs already running can use earlier code.')
     return True
+
+
+def check_workers(root, repo, checked, jobs):
+    """A running job can take another calculation after finishing its current one."""
+    if Path(repo).resolve() != TESTS.parent.resolve():
+        raise ValueError('Run the check from the checkout used by the Papers workers')
+    if not _worker_code(repo, root) or not _active_code(root, repo, checked, jobs):
+        raise ValueError('Check the installed code and active jobs before opening work')
+    if any(entry[5] == 'unconfirmed' for entry in checked):
+        raise ValueError('Confirm the outstanding Papers jobs before opening work')
 
 
 def _active_code(root, worker_repo, checked, jobs, *, summary=False):
@@ -338,6 +375,9 @@ def _active_code(root, worker_repo, checked, jobs, *, summary=False):
     live = {f"{j['cluster']}:{j['id']}": ('', f"{j['cluster']}:{j['id']}") for j in jobs
             if j['name'].startswith(prefix) and j['state'] not in ('PD', 'CF')
             and j['cluster'] in ('arc', 'htc') and j['id'].isdigit()}
+    for cluster, number in cache_history.array_workers(root, jobs):
+        token = f'{cluster}:{number}'
+        live[token] = '', token
     for cluster, _, task, _, unit, status, *_ in checked:
         if status == 'active':
             job = unit.get('job') or ''
@@ -345,7 +385,7 @@ def _active_code(root, worker_repo, checked, jobs, *, summary=False):
             if match and cluster == match[1]:
                 live[f'{cluster}:{match[2]}'] = task, job
     if not live:
-        return
+        return True
     known, grouped = {}, {}
     logs = Path(worker_repo) / 'logs' / 'papers_workers'
     for identifier, (task, job) in sorted(live.items()):
@@ -370,6 +410,7 @@ def _active_code(root, worker_repo, checked, jobs, *, summary=False):
     if review:
         print('Check active jobs before opening fast, full, reduced or the whole of either paper. '
               'A job can take another calculation under its earlier rules.')
+    return not review
 
 
 def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False,
@@ -384,6 +425,8 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     build_holds = {}
     ready = list(queue.papers_candidates(live, cfg, jobs, build_holds))
     print(f'Papers run {current.root}')
+    from experiments.papers import full_winners
+    print(full_winners.prediction_source(cfg))
     prefix = ''
     if worker_repo is not None and not _worker_code(worker_repo, current.root):
         print('Queue estimates assume the checked code is installed before waiting jobs start. '
@@ -401,6 +444,10 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     if summary:
         _coverage(live, ready, waiting, prefix + 'Now')
     _counts(live, checked, ready, summary=summary)
+    # Read progress before checking the saved scores. That check alone can
+    # take longer than the interval used to warn about a missing job update.
+    _warnings(live, checked, jobs, track=track, details=details, summary=summary,
+              read_at=getattr(current, 'read_at', None))
     worker_queue.pending_rebuilds(live, ready, build_holds)
     job_status.retry_history(live.state, checked, details=details)
     from experiments.papers import paper_results, search_report
@@ -437,7 +484,6 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
               + ' | '.join(f'{label} {timeouts[label]}' for label in
                            ('ready again', 'waiting on other requirements', 'check attempts')
                            if timeouts[label]))
-    _warnings(live, checked, jobs, track=track, details=details, summary=summary)
     problems = []
     if not summary:
         for job in jobs:
@@ -501,11 +547,38 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
         print(_apply_line(worker_repo, current.root, settings, token))
 
 
+def _check_worker_update(root):
+    """Recheck jobs after the score audit. A running job can still import more code."""
+    current = ledger.PapersLedger(root)
+    state = current.load()
+    waiting_for = set()
+    for cluster, step, task, key, unit, status, *_ in job_status._checked_claims(state):
+        if status in ('timeout', 'other final'):
+            continue
+        job = unit.get('job') or 'unknown job'
+        waiting_for.add(f'{job} {task} {step} {key} ({status})')
+    from experiments.papers import cache_history
+    prefix = worker_queue.prefix(current.root)
+    jobs = queue.my_jobs(strict=True)
+    for cluster, number in cache_history.array_workers(current.root, jobs):
+        waiting_for.add(f'{cluster}:{number} (array worker)')
+    for job in jobs:
+        if job['name'].startswith(prefix) and job['state'] != 'PD':
+            waiting_for.add(f"{job['cluster']}:{job['id']} ({job['state']})")
+    if waiting_for:
+        raise ValueError('Leave the checkout unchanged while Papers jobs are active or unconfirmed. '
+                         'Check ' + ', '.join(sorted(waiting_for)))
+    print('Installation check | No active or unconfirmed Papers jobs for this run.')
+
+
+_report_changes = job_progress.report_changes
+
+
 def _finish(current, live, cfg, invalid):
     if current.settings() != cfg:
         raise ValueError('Settings changed. Repeat the report.')
-    if current.load() != live.state:
-        print('Work changed during this report. The counts describe the initial snapshot.')
+    _report_changes(live.state, current.load(),
+                    'Work changed during this report. The counts describe the initial snapshot.')
     print('Preview only. No settings, results or jobs changed.')
     if invalid:
         raise ValueError('Check the invalid search results above before changing the plan.')
@@ -527,17 +600,23 @@ def main(argv=None):
     args.add_argument('--original-folds', action='store_true',
                       help='verify and account for every original pruned fold once, including '
                            'saved results awaiting correction. Add --details for task and fold names.')
+    args.add_argument('--before-install', action='store_true',
+                      help='repeat the job checks after verification before updating worker files')
     args.add_argument('--summary', action='store_true',
                       help='current work and job warnings only, without proposed changes. '
                            'With --scores, verify completed searches and show totals and errors.')
     a = args.parse_args(argv)
     if a.original_folds and (a.track or a.check or a.scores or a.fast_uncapped or a.summary):
         args.error('Use --original-folds with --run, optional --worker-repo and --details only.')
+    if a.before_install and not (a.original_folds and a.worker_repo):
+        args.error('Use --before-install with --original-folds and --worker-repo.')
     if a.summary and (a.details or a.fast_uncapped):
         args.error('Use --summary for current work. Omit it for --details or --fast-uncapped previews.')
     try:
         report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores,
                track=a.track, details=a.details, summary=a.summary, original_folds=a.original_folds)
+        if a.before_install:
+            _check_worker_update(a.run)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 

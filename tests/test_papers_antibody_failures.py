@@ -147,6 +147,68 @@ def test_prostt5_checks_predictions_saved_after_the_initial_scan(run, inference,
     model.generate.assert_called_once()
 
 
+@pytest.mark.parametrize('interrupted', [False, True])
+def test_simultaneous_builds_share_missing_predictions(run, inference, interrupted):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    model, tokenizer = inference
+    tokenizer.side_effect = lambda text, **kw: SimpleNamespace(to=lambda device: {'text': text})
+    tokenizer.decode.side_effect = lambda output, **kw: output
+    started, second, lock = Event(), Event(), Lock()
+    calls = []
+
+    def generate(text, **kwargs):
+        value = text.split(' ', 1)[1].replace(' ', '').lower()
+        with lock:
+            calls.append(value)
+            first = len(calls) == 1
+            (started if first else second).set()
+        assert second.wait(5), 'Work on a different prediction was blocked.'
+        if first and interrupted:
+            raise RuntimeError('interrupted')
+        return [value]
+
+    model.generate.side_effect = generate
+    predict = protein._predict_3di_with_prostt5
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        a = workers.submit(predict, ['ac', 'DE', '', 'AC'])
+        assert started.wait(5)
+        b = workers.submit(predict, [' AC', 'DE', 'de'])
+        if interrupted:
+            with pytest.raises(RuntimeError, match='interrupted'):
+                a.result(10)
+        else:
+            assert a.result(10) == ['ac', 'de', '', 'ac']
+        assert b.result(10) == ['ac', 'de', 'de']
+    assert predict(['DE', 'ac']) == ['de', 'ac']
+    assert calls == (['ac', 'de', 'ac'] if interrupted else ['ac', 'de'])
+    assert len(list((run / 'cache/prostt5_3di').glob('*.3di'))) == 2
+
+
+@pytest.mark.parametrize('linked', ['folder', 'file'])
+def test_prostt5_lock_must_stay_private(run, inference, linked):
+    folder = run / 'cache/prostt5_locks'
+    folder.parent.mkdir(exist_ok=True)
+    if linked == 'folder':
+        folder.symlink_to(run.parent, target_is_directory=True)
+    else:
+        folder.mkdir()
+        (folder / (protein._seq_hash('AC') + '.lock')).symlink_to(run.parent / 'shared')
+    with pytest.raises(ValueError, match='Linked'):
+        protein._predict_3di_with_prostt5(['AC'])
+    inference[0].generate.assert_not_called()
+    assert not (run.parent / 'shared').exists()
+
+
+def test_outside_papers_uses_ordinary_prediction_cache(run, inference, monkeypatch):
+    monkeypatch.delenv('KIRBY_PAPERS_RUN')
+    assert protein._predict_3di_with_prostt5(['AC', 'ac']) == ['ac', 'ac']
+    assert protein._predict_3di_with_prostt5(['AC']) == ['ac']
+    inference[0].generate.assert_called_once()
+    assert not (run / 'cache').exists()
+
+
 def _predictor(monkeypatch, save):
     builder = Mock()
     builder.return_value.predict.return_value.save.side_effect = save

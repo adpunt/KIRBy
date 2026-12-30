@@ -1,6 +1,7 @@
 """Match each experiment to the conditions its main pruned folds compared."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+from hashlib import sha256
 import json
 import os
 
@@ -23,15 +24,33 @@ def uses_main(step, key):
                 or (step == 'paper3' and key in PAPER3))
 
 
+def uses_noise(step, key):
+    """These experiments search again with the labels used to fit the model."""
+    from experiments.papers import plan
+    return (step in ('paper3', plan.NOISE_REST_STEP)
+            and (key.partition('__')[0] in plan.PAPER3_FULL_GRID_NOISE
+                 or key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__'))))
+
+
 def _selected(settings, task, step, key):
-    if not uses_main(step, key):
+    from experiments.papers import plan
+
+    # The cliff comparisons also share saved predictions and cliff definitions.
+    # Their binary and count searches still request original_only explicitly.
+    cliffs = step == 'paper3' and key in plan.CLIFF_EXPERIMENTS
+    if not (uses_main(step, key) or uses_noise(step, key) or cliffs):
         return ()
     if 'searches' not in settings:
         # A comparison checking its own earlier result has the worker request.
         return _worker(task)[1]
+    return tuple(requested_augmentation(settings, task) or ())
+
+
+def requested_augmentation(settings, task):
+    """The extra methods saved with each result, absent for original-only searches."""
     if settings.get('experiments_search') != 'pruned':
-        return ()
-    return aug.methods(settings, task)[1:]
+        return None
+    return list(aug.methods(settings, task)[1:]) or None
 
 
 def expected(settings, task, step, key):
@@ -136,6 +155,47 @@ def feature_counts(info):
     from experiments._shared import hybrid_feature_signature
 
     return {name: len(indices) for name, indices in hybrid_feature_signature(info)}
+
+
+def signature_id(signature):
+    return sha256(json.dumps(signature, separators=(',', ':')).encode()).hexdigest()
+
+
+def checked_rebuild(entry, info, width, where, *, evidence=None):
+    """Match the selected features to those supplied for the final prediction."""
+    from experiments._shared import hybrid_feature_signature
+
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
+        return feature_counts(info)
+    fitted = hybrid_feature_signature(info)
+    selected = entry.get('feature_signature')
+    if not fitted or sum(len(indices) for _, indices in fitted) != width:
+        raise ValueError(f'{where} built a different number of features')
+    if selected is not None and contributing(selected) != fitted:
+        raise ValueError(f'{where} built different features from the training selection')
+    if evidence is not None:
+        if not selected:
+            raise ValueError(f'{where} is missing the features selected in training')
+        evidence.update(feature_signature=fitted, selection_sha256=signature_id(contributing(selected)))
+    return {name: len(indices) for name, indices in fitted}
+
+
+def check_signature(row, available, where):
+    """Verify the feature identities in a checkpoint or a completed prediction."""
+    signature, counts = row.get('feature_signature'), row.get('features_by_rep')
+    if (not isinstance(signature, (tuple, list)) or not signature or not isinstance(counts, dict)
+            or not all(isinstance(name, str) and type(count) is int for name, count in counts.items())
+            or not all(isinstance(pair, (tuple, list)) and len(pair) == 2 for pair in signature)
+            or [name for name, _ in signature] != sorted(counts)):
+        raise ValueError(f'{where} has different features from the training selection')
+    for name, indices in signature:
+        if (name not in available or not isinstance(indices, (tuple, list)) or len(indices) != counts[name]
+                or not indices or not all(type(i) is int and 0 <= i < available[name] for i in indices)
+                or list(indices) != sorted(set(indices))):
+            raise ValueError(f'{where} has invalid feature indices for {name}')
+    if row.get('selection_sha256') != signature_id(signature):
+        raise ValueError(f'{where} has different features from the training selection')
+    return contributing(signature)
 
 
 def add_widths(result, condition, arrays):

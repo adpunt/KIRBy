@@ -269,7 +269,9 @@ def summarise(results):
                     'auroc_median': float(np.median(auc)) if auc else None,
                     'auroc_lowest': auc[0] if auc else None,
                     'auroc_highest': auc[-1] if auc else None})
-    out.sort(key=lambda r: -(r['matthews_correlation_median'] or -2))
+    # A correlation of zero is defined and ranks above a negative correlation.
+    out.sort(key=lambda r: (r['matthews_correlation_median'] is not None,
+                            r['matthews_correlation_median']), reverse=True)
     return out
 
 

@@ -150,3 +150,125 @@ def test_recheck_changes_under_lock(example, monkeypatch):
     with pytest.raises(ValueError, match='changed during verification'):
         recover.review(current.root, TASK, token)
     assert current.path.read_bytes() == original
+
+
+@pytest.fixture
+def mixed_code(tmp_path):
+    task = 'herg_ki'
+    root = tmp_path.resolve() / 'papers'
+    cfg = ledger.default_settings(root / 'cache', None)
+    cfg['open'][recover.STEP] = True
+    cfg['experiments_search'] = 'pruned'
+    current = ledger.PapersLedger(root)
+    current.init(plan.build_rows(datasets=[task]), cfg, pointer=False)
+    write_views(cfg, task)
+    db = write_scores(root, task, 'pruned', 3, winners=False)
+    log = runner.log_path(root, task, recover.STEP, 'search_f3')
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(
+        "=== 2026-12-26 03:30:00 /env/python -u /repo/tests/experiments/orchestrate/search_unit.py "
+        "herg_ki --fold 3 --n-folds 5\n"
+        "herg_ki fold 3: searches stored in 29962s; models ['dnn', 'svm']; failed []\n"
+        "  a warning about a feature budget\nTraceback (most recent call last):\n"
+        '  File "/repo/tests/experiments/orchestrate/search_unit.py", line 217, in main\n'
+        '  File "/repo/tests/experiments/papers/pruned_winners.py", line 250, in save\n'
+        '    pruning = audit.pruning_revisions(db, task, method)\n' + recover.WINNER_ERROR + '\n')
+    with current.locked():
+        row = current.row(task)
+        reps = current.stage_of(row, 'reps')
+        reps['units']['reps']['status'] = 'ok'
+        current.close_stage_if_done(task, reps)
+        units = current.stage_of(row, recover.STEP)['units']
+        units['search_f3'].update(status='failed', error='A feature budget warning', attempts=1, rc=1,
+                                  ended='2026-12-26 11:49:30', seconds=29970,
+                                  job='arc:14381211:host:5', log=str(log))
+    return current, db, log, pruned_winners._file(root, task, 3)
+
+
+def test_missing_winner_preserves_scores_attempts_and_other_searches(mixed_code, capsys):
+    current, db, log, path = mixed_code
+    original = current.path.read_bytes()
+    cfg = current.settings(False)
+    before = deepcopy(current.stage_of(current.row('herg_ki'), recover.STEP)['units'])
+    files = (db, log, current.root / ledger.SETTINGS_NAME)
+    saved = [p.read_bytes() for p in files]
+    token = recover.missing_winner(current.root, 'herg_ki', 3)
+    assert not path.exists() and current.path.read_bytes() == original
+    assert 'verified inner rmse' in capsys.readouterr().out
+    with pytest.raises(ValueError, match='preview'):
+        recover.missing_winner(current.root, 'herg_ki', 3, 'other')
+    assert not path.exists() and current.path.read_bytes() == original
+    recover.main(['--run', str(current.root), '--dataset', 'herg_ki', '--missing-winner', '3',
+                  '--apply', token])
+    assert path.is_file() and path.stat().st_nlink == 1
+    current.load()
+    result = pruned_winners.load(current.root, cfg, 'herg_ki', 3, method='none', verify=True)
+    assert set(result['models']) == {'dnn', 'svm'}
+    recover.worker.verify_search(current.root, 'herg_ki', recover.STEP, 'search_f3', log)
+    after = deepcopy(current.stage_of(current.row('herg_ki'), recover.STEP)['units'])
+    prior = before['search_f3']
+    assert after['search_f3'].pop('summary_recovery') == dict(error=prior['error'],
+                                                             cause=recover.WINNER_ERROR, preview=token)
+    prior.update(status='ok', error=None)
+    assert after == before and [p.read_bytes() for p in files] == saved
+
+
+def test_preview_can_run_during_another_fold_but_apply_must_wait(mixed_code):
+    current, db, log, path = mixed_code
+    with current.locked():
+        current.stage_of(current.row('herg_ki'), recover.STEP)['units']['search_f4']['status'] = 'running'
+    token = recover.missing_winner(current.root, 'herg_ki', 3)
+    with pytest.raises(ValueError, match='active claim'):
+        recover.missing_winner(current.root, 'herg_ki', 3, token)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize('case', ['existing', 'incomplete', 'scored', 'attempt', 'old_trace',
+                                  'wrong_fold', 'wrong_function', 'wrong_models', 'later_error', 'inputs'])
+def test_missing_report_requires_matching_evidence(mixed_code, case):
+    current, db, log, path = mixed_code
+    if case == 'existing':
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b'keep')
+    elif case in ('incomplete', 'scored'):
+        with sqlite3.connect(db) as conn:
+            if case == 'incomplete':
+                conn.execute("DELETE FROM results WHERE model='knn'")
+            else:
+                conn.execute("UPDATE results SET score_mean=0.25 WHERE model='dnn'")
+    elif case == 'inputs':
+        _, inputs = recover.search_inputs._paths(current.settings(False), 'herg_ki', 'pruned', 3)
+        inputs.write_text(inputs.read_text().replace('labels_sha256', 'old_labels_sha256'))
+    else:
+        old = log.read_text()
+        header = old.splitlines()[0]
+        log.write_text({
+            'attempt': old + header + '\n' + recover.WINNER_ERROR + '\n',
+            'old_trace': old + header + '\n' + old.splitlines()[1] + '\n',
+            'wrong_fold': old.replace('--fold 3', '--fold 4'),
+            'wrong_function': old.replace('in save', 'in record'),
+            'wrong_models': old.replace("'dnn', 'svm'", "'svm'"),
+            'later_error': old + 'ValueError: something else\n',
+        }[case])
+    before = current.path.read_bytes()
+    with pytest.raises((ValueError, OSError)):
+        recover.missing_winner(current.root, 'herg_ki', 3)
+    assert current.path.read_bytes() == before
+    assert path.read_bytes() == b'keep' if case == 'existing' else not path.exists()
+
+
+def test_another_writer_cannot_be_overwritten(mixed_code, monkeypatch):
+    current, db, log, path = mixed_code
+    token = recover.missing_winner(current.root, 'herg_ki', 3)
+    before = current.path.read_bytes()
+    real = pruned_winners._publish
+
+    def moved(*args, **kwargs):
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b'keep')
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(pruned_winners, '_publish', moved)
+    with pytest.raises(FileExistsError):
+        recover.missing_winner(current.root, 'herg_ki', 3, token)
+    assert path.read_bytes() == b'keep' and current.path.read_bytes() == before

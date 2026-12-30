@@ -207,11 +207,10 @@ def paper_status(current, name, step, key):
             path = plan.result_file(current.root, step, name, key)
             if path is None or not path.is_file():
                 return 'FAILED', f'Missing result {path}'
-            data = current.read_result(path, name, step, key)
+            from experiments.papers import audit
+            data = audit.checked_result(current, name, step, key, report_skipped=True)
             if data.get('skipped') or data.get('result_status') == 'skipped':
                 return 'SKIPPED', str(data.get('reason') or 'Skipped result')
-            if data.get('result_status') not in (None, 'ok'):
-                return 'FAILED', f'Incomplete result {path}'
         else:
             verify_cached(current, name, step, key, work.get('log'))
         return 'FINISHED', 'Verified saved output'

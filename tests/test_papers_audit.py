@@ -456,8 +456,11 @@ def test_held_counts_use_unit_dependencies_and_do_not_query_slurm(tmp_path, caps
     save(tmp_path, rows)
     monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda *_: pytest.fail('Slurm check'))
     assert audit.run(tmp_path) == 0
+    assert 'Check representations for logd' in capsys.readouterr().out
+    from _papers_search_fixture import write_scores, write_views
+    write_views(settings, 'logd')
+    assert audit.run(tmp_path) == 0
     assert 'waiting for standard pruned scores' in capsys.readouterr().out
-    from _papers_search_fixture import write_scores
     for i in range(5):
         write_scores(tmp_path, 'logd', 'pruned', i, winners=True)
     assert audit.run(tmp_path) == 0

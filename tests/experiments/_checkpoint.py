@@ -52,6 +52,7 @@ as one line in a single write() on an O_APPEND descriptor, then fsync'd. A kill
 mid-append can leave only a partial LAST line; the loader drops a line that
 does not parse and rewrites the file without it (again via rename).
 """
+import hashlib
 import json
 import os
 import sys
@@ -163,6 +164,16 @@ def experiment_sidecar(output_dir, experiment_dir, dataset, suffix=None):
     return os.path.join(output_dir, experiment_dir, stem + '.partial.jsonl')
 
 
+def experiment_checkpoint(output_dir, experiment, dataset, identity, *, force_rerun=False):
+    """Start one experiment, even when Python requests several fresh runs in one process."""
+    path = experiment_sidecar(output_dir, experiment, dataset)
+    if force_rerun:
+        # Each explicit run_all call starts the experiment once. Reopening
+        # its file during that call must still respect work already saved.
+        _RESET_THIS_PROCESS.discard(path)
+    return Checkpoint(path, identity, force_rerun=force_rerun or None)
+
+
 def fingerprint_of(data, config=None):
     """_shared.input_fingerprint, or {} if it cannot be computed here."""
     try:
@@ -266,9 +277,11 @@ class Checkpoint:
         except OSError:
             pass
         if force and self.path not in _RESET_THIS_PROCESS:
-            _RESET_THIS_PROCESS.add(self.path)
             if os.path.exists(self.path):
                 self._move_aside('force_rerun')
+                if os.path.exists(self.path):
+                    raise OSError(f'Cannot start a fresh calculation with {self.path} still in place')
+            _RESET_THIS_PROCESS.add(self.path)
         self._load()
         if not os.path.exists(self.path):
             self._write_all()
@@ -309,6 +322,27 @@ class Checkpoint:
             return False
         self._records[_canon(key)] = (key, enc)
         return True
+
+    def _record_digest(self, key, record):
+        # The file header alone cannot detect a record copied from a different run.
+        value = _canon([self.identity, key, encode(record)])
+        return hashlib.sha256(value.encode()).hexdigest()
+
+    def put_verified(self, record, **key):
+        """Save a digest of the run, the individual calculation and its values together."""
+        if not isinstance(record, dict) or 'sha256' in record:
+            raise ValueError('Expected a result dictionary without a sha256 field')
+        return self.put(dict(record, sha256=self._record_digest(key, record)), **key)
+
+    def get_verified(self, **key):
+        """Reject changed or unverified partial results before reusing the calculation."""
+        record = self.get(**key)
+        if not isinstance(record, dict):
+            raise ValueError('Expected a saved result dictionary')
+        expected = record.pop('sha256', None)
+        if not isinstance(expected, str) or expected != self._record_digest(key, record):
+            raise ValueError('The saved result does not match the run and its values')
+        return record
 
     def keys(self):
         return [dict(k) for k, _ in self._records.values()]

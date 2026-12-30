@@ -362,6 +362,21 @@ def test_allowance_and_warning_use_the_same_augmentation_method(live):
     assert 'SLOW' in output and 'longest completed fold 8 min' in output
 
 
+def test_fast_retry_alone_is_not_a_slowdown_threshold(live):
+    units = live.step['units']
+    units['search_f3'] = dict(status='ok', attempts=2, seconds=215.7, job='arc:201')
+    assert 'SLOW' not in live.check(700, score(22))
+    units['search_f3'].update(attempts=1, previous_failures=[dict(status='timeout')])
+    assert 'SLOW' not in live.check(800, score(23))
+    units['search_f1'] = dict(status='ok', attempts=1, seconds=500, job='arc:202')
+    assert 'SLOW' in live.check(900, score(24))
+    del units['search_f1']
+    units['search_f3'].update(seconds=7000)
+    live.jobs[0]['left'] = '01:00:00'
+    assert 'WALL RISK' in live.check(1000, score(25))
+    assert 'QUIET' in live.check(1700)
+
+
 def test_cohort_is_scoped_to_matching_model_and_cluster(live):
     live.step['units'].update(search_f1=dict(status='ok', seconds=500, job='arc:201'),
                               search_f2=dict(status='failed', seconds=2000, job='arc:202'),
@@ -470,6 +485,60 @@ def test_isolated_search_status_and_ledger_progress(live, monkeypatch):
     assert 'configuration 1763/1920' in live.capsys.readouterr().out
     assert (live.root / 'ledger.json').read_text() == saved
     assert (live.root / 'logs/progress/checks.jsonl').is_file()
+
+
+def test_queue_history_skips_legacy_and_broken_counts(live, capsys):
+    # The earlier progress report knew only how many calculations had finished.
+    live.check(10)
+    path = live.root / 'logs/progress/checks.jsonl'
+    original = path.read_bytes()
+    assert 'queue' not in json.loads(original)
+    counts = dict(waiting=119, active=0, ready=113, uncovered=0)
+    progress.report(live.root, live.state, now=START + 20, record=True,
+                    active_ids=set(), coverage=counts)
+    out = capsys.readouterr().out
+    assert 'Change in completed units over 10 s' in out and 'Queue counts saved' in out
+    assert path.read_bytes().startswith(original)
+    # Other progress reports can run between two job checks.
+    live.check(30)
+    with path.open('ab') as stream:
+        for bad in ([], {}, dict(counts, ready=-1), dict(counts, active=True),
+                    dict(counts, uncovered=200), dict(counts, ready=120)):
+            stream.write(json.dumps(dict(at=START + 35, ok={}, queue=bad)).encode() + b'\n')
+        stream.write(b'{"at":')
+    changed = dict(waiting=119, active=1, ready=127, uncovered=8)
+    progress.report(live.root, live.state, now=START + 60, record=True,
+                    active_ids={id(live.unit)}, coverage=changed)
+    out = capsys.readouterr().out
+    assert 'Queue over 40 s | active calculations 0 to 1 | ready 113 to 127 | uncovered 0 to 8' in out
+    latest = json.loads(path.read_bytes().splitlines()[-1])
+    assert latest['queue'] == changed
+    before = path.read_bytes()
+    progress.report(live.root, live.state, now=START + 60, record=True,
+                    active_ids={id(live.unit)}, coverage=changed)
+    assert path.read_bytes() == before
+
+
+def test_first_progress_after_incomplete_log_survives(live):
+    live.check(60, score(100))
+    path, = (p for p in (live.root / 'logs/progress').iterdir() if p.name != 'checks.jsonl')
+    with path.open('ab') as stream:
+        stream.write(b'{"at":')
+    before = path.read_bytes()
+    live.check(360, score(120))
+    assert path.read_bytes().startswith(before + b'\n')
+    assert json.loads(path.read_bytes().splitlines()[-1])['count'] == 120
+    assert '120 to 140' in live.check(660, score(140))
+
+
+def test_invalid_queue_counts_cannot_change_progress(live):
+    live.check(100)
+    path = live.root / 'logs/progress/checks.jsonl'
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match='Inconsistent counts'):
+        logs.record_counts(live.root, live.state, START + 150,
+                           coverage=dict(waiting=0, active=0, ready=127, uncovered=8))
+    assert path.read_bytes() == before
 
 
 def test_no_changes_to_november_even_with_tracking(live):
@@ -585,3 +654,76 @@ def test_retry_log_must_belong_to_this_attempt_and_task(live):
         logs.retry_scores(live.root, 'herg_ki', 'search_pruned', 'search_f0', live.unit)
     with pytest.raises(ValueError, match='unexpected retry log'):
         logs.retry_scores(live.root, 'herg_ki', 'search_pruned', 'search_f1', live.unit)
+
+
+@pytest.mark.parametrize('options', [{}, {'summary': True}, {'track': True, 'details': True}])
+def test_slow_score_check_does_not_age_job_updates(tmp_path, monkeypatch, capsys, options):
+    from experiments.papers import job_status, plan, search_report, search_start, worker_queue
+    from slurm_scripts import papers_tonight as tonight
+    from test_papers_search_start import _make, _done
+
+    task, key = 'herg_ki', 'search_f2'
+    run = _make(tmp_path, plan.PAPER2_DATASETS)
+    _done(run, [task])
+    search_start.start(run.root, ['search_pruned'], apply=True)
+    now = START + 1300
+    monkeypatch.setattr(tonight.time, 'time', lambda: now)
+    with run.locked():
+        stage = run.stage_of(run.row(task), 'search_pruned')
+        stage['status'] = 'running'
+        stage['units'][key].update(status='running', attempts=1, job='arc:82:a:1',
+                                   started=stamp(50),
+                                   heartbeat=stamp(1290))
+
+    def checked(state):
+        work = run.stage_of(state['rows'][task], 'search_pruned')['units'][key]
+        yield 'arc', 'search_pruned', task, key, work, 'active', 'RUNNING', 'medium', None
+
+    def slow_check(live, show_scores):
+        nonlocal now
+        now += progress.QUIET_SECONDS + 1
+        print('Finished reading saved scores')
+        return 0
+
+    job = dict(cluster='arc', id='82', name=worker_queue.prefix(run.root) + '172800',
+               start=stamp(0), left='1-23:00:00', partition='medium',
+               reason='None', state='R', mem_mb=65536)
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda strict: [job])
+    monkeypatch.setattr(job_status, '_checked_claims', checked)
+    monkeypatch.setattr(search_report, 'completed_pruned', slow_check)
+    capsys.readouterr()
+    tonight.report(run.root, scores=True, **options)
+    first = capsys.readouterr().out
+    assert 'Finished reading saved scores' in first and 'CHECK JOB' not in first
+    # The heartbeat really is stale at the start of the next report.
+    tonight.report(run.root, scores=True, **options)
+    second = capsys.readouterr().out
+    assert 'Finished reading saved scores' in second and 'CHECK JOB' in second
+
+
+def test_report_distinguishes_job_updates_from_changes_to_work(live, capsys):
+    from slurm_scripts import papers_tonight as tonight
+
+    live.row['claim'] = dict(job=live.unit['job'], heartbeat=stamp(0))
+    before = deepcopy(live.state)
+    source = deepcopy(live.state)
+    row = source['rows']['herg_ki']
+    work = row['stages'][0]['units']['search_f0']
+    row['claim']['heartbeat'] = work['heartbeat'] = stamp(720)
+    current = SimpleNamespace(settings=lambda: {}, load=lambda: deepcopy(source))
+    updated = deepcopy(source)
+    tonight._finish(current, live, {}, False)
+    changed = capsys.readouterr().out
+    assert 'Only job update times changed' in changed and 'Work changed' not in changed
+    assert live.state == before and source == updated
+
+    # A different attempt, claim or invalid update must still be visible.
+    for record, key, value in [(work, 'attempts', 2), (work, 'status', 'ok'),
+                               (row['claim'], 'job', 'arc:25:node:8'),
+                               (work, 'heartbeat', None), (work, 'heartbeat', stamp(-5))]:
+        previous = record[key]
+        record[key] = value
+        tonight._finish(current, live, {}, False)
+        assert 'Work changed' in capsys.readouterr().out
+        record[key] = previous
+    assert live.state == before and source == updated

@@ -1,7 +1,8 @@
 """Check added features on one recorded hERG Ki training fold in a separate ARC run.
 
-Use an existing choice per model for a short fit and a database read. These
-scores cannot complete a search or select a winner for either paper.
+The four examples use an existing choice per model. A separate SVM check
+exercises a configuration that added features on the Mac. Neither check
+can complete a search or select a winner for either paper.
 """
 import argparse
 from contextlib import closing, contextmanager, nullcontext
@@ -32,6 +33,38 @@ from experiments.papers import (full_budget, ledger, main_augmentation as aug,
 
 TASK = 'herg_ki'
 STEP = 'search_pruned'
+STANDARD_PREFIX = 'check_augmentation_'
+ADDED_PREFIX = 'check_added_features_'
+
+
+def added_grid():
+    """One existing SVM configuration. Refuse it if the registered grid changes."""
+    grid = dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
+                importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
+                rep_counts=[None])
+    general, _ = search_inputs.expected_grid(TASK, 'full')
+    if any(value not in general[key] for key, (value,) in grid.items()):
+        raise ValueError('The example with added features is outside the hERG Ki search')
+    return grid
+
+
+def added_directory(root):
+    """Identify this pair of examples before starting a child process."""
+    return _added_path(root, evidence(root))
+
+
+def _added_path(root, info):
+    inputs = {name: info[name] for name in ('revision', 'files', 'version', 'versions', 'machine')}
+    name = ADDED_PREFIX + _digest([inputs, added_grid()])[:16]
+    return root / 'logs' / name
+
+
+def _models(directory):
+    if directory.name.startswith(ADDED_PREFIX):
+        return ('svm',)
+    if directory.name.startswith(STANDARD_PREFIX):
+        return ('dnn', 'svm')
+    raise ValueError('Expected a private hERG Ki example directory')
 
 
 def source_run(root):
@@ -88,6 +121,10 @@ def _request(cache, actual, grid):
 
 
 def _saved_score(file, model, method):
+    for ending in ('-wal', '-journal'):
+        sidecar = Path(str(file) + ending)
+        if sidecar.exists() and sidecar.stat().st_size:
+            raise ValueError(f'Unfinished database write. Check {sidecar}')
     if not file.exists():
         return None
     with closing(sqlite3.connect(file.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
@@ -130,26 +167,69 @@ def _finished(output, request, file, model, method, metric, score):
     return dict(result, verified_sha256=recorded)
 
 
+def _selected_features(record, actual):
+    """Verify the saved feature indices against the donor and original widths."""
+    method = record['method']
+    aug.check_inputs(actual, TASK, method)
+    widths = {**actual['widths'], **{selected_features.PREFIX + k: v
+                                   for k, v in actual['augmentation']['widths'].items()}}
+    choices = selected_features.check_signature(record, widths, f'{TASK} {method}')
+    count = sum(len(indices) for name, indices in choices if name.startswith(selected_features.PREFIX))
+    if (type(record.get('added')) is not int or type(record.get('features')) is not int
+            or count != record['added'] or sum(len(indices) for _, indices in choices) != record['features']
+            or record.get('inputs') != actual['augmentation']):
+        raise ValueError('The selected features do not match the saved augmentation check')
+
+
 def _comparison(directory, original, results):
-    """Identify the four examples and the original search at the end of this attempt."""
+    """Bind a separate set of examples to the original search and the saved sessions."""
     scores = {r['model'] + '_' + r['method']: r['verified_sha256'] for r in results}
-    if set(scores) != {f'{model}_{method}' for model in ('dnn', 'svm') for method in aug.METHODS}:
+    expected = {f'{model}_{method}' for model in _models(directory) for method in aug.METHODS}
+    if len(results) != len(expected) or set(scores) != expected:
         raise ValueError('Expected one capped and one uncapped result per model')
+    if directory.name.startswith(ADDED_PREFIX):
+        grid = added_grid()
+        budget, = grid['budgets']
+        donors, originals = {}, {}
+        for r in results:
+            request = json.loads((directory / f"svm_{r['method']}" / 'request.json').read_text())
+            if (not isinstance(request, dict) or request.get('configuration') != grid
+                    or not isinstance(request.get('inputs'), dict)
+                    or aug.original_inputs(request['inputs']) != original['input_record']):
+                raise ValueError('Different hERG Ki example inputs or configuration')
+            _selected_features(r, request['inputs'])
+            method = r['method']
+            donors[method] = {k: v for k, v in r['inputs'].items() if k != 'method'}
+            originals[method] = {(name, i) for name, indices in r['feature_signature']
+                                 if not name.startswith(selected_features.PREFIX) for i in indices}
+            # Validation may retain every original feature. A zero count still
+            # needs the scores for the additions that lost and the exact rebuild.
+            if (r.get('configuration') != grid or r.get('budget') != budget or not r.get('admission_scores')
+                    or not checked_choice(r) or not 0 < len(originals[method]) <= budget
+                    or (method == 'capped' and r['features'] > budget)):
+                raise ValueError(f"Check {method} selection at a budget of {budget}. "
+                                 f"Found {r['added']} added among {r['features']} features.")
+        if donors['capped'] != donors['uncapped']:
+            raise ValueError('The hERG Ki examples used different donor inputs')
+        capped = next(r for r in results if r['method'] == 'capped')
+        if (not originals['capped'] <= originals['uncapped']
+                or len(originals['capped']) != min(len(originals['uncapped']), budget - capped['added'])):
+            raise ValueError('The hERG Ki examples disagree on the original features')
     sessions = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in directory.glob('environment*.json')}
     return dict(original_sha256=_digest(original), examples=scores, sessions=sessions)
 
 
 def _verify_final(root, directory, settings, original, results):
-    if len(results) != 4 or original != pruned_winners.load(root, settings, TASK, 0, method='none'):
+    if original != pruned_winners.load(root, settings, TASK, 0, method='none'):
         raise ValueError('Missing fits or changed original scores')
     _publish(directory / 'comparison.json', _comparison(directory, original, results))
 
 
-def _read_attempt(root, directory):
+def _read_attempt(root, directory, *, review_revision=None):
     """Read only after the writer releases its lock. Old checks had no lock."""
     lock = directory / '.lock'
-    if (directory.parent != root / 'logs' or not directory.name.startswith('check_augmentation_')
+    if (directory.parent != root / 'logs' or not directory.name.startswith((STANDARD_PREFIX, ADDED_PREFIX))
             or directory.is_symlink() or not directory.is_dir() or lock.is_symlink()):
         raise ValueError(f'Expected a private augmentation check in {root / "logs"}')
     with lock.open('rb') if lock.is_file() else nullcontext() as stream:
@@ -163,8 +243,11 @@ def _read_attempt(root, directory):
             raise ValueError(f'Different run at {directory}')
         required = ('revision', 'files', 'version', 'versions', 'machine', 'settings')
         resumable = stream is not None and all(info.get(k) for k in required)
+        if review_revision is not None and (
+                not resumable or info['revision'] != review_revision or _added_path(root, info) != directory):
+            raise ValueError('Different hERG Ki example directory or original code')
         saved, done = 0, []
-        for model in ('dnn', 'svm'):
+        for model in _models(directory):
             for method in aug.METHODS:
                 folder = directory / f'{model}_{method}'
                 db = full_budget._database(folder, TASK, 5, 0)
@@ -182,16 +265,36 @@ def _read_attempt(root, directory):
                     if score is None or not request.is_file():
                         raise ValueError(f'Missing score or original inputs for {result}')
                     done.append(_finished(result, _digest(inputs), db, model, method, 'rmse', score))
-        # A disconnect or changed winner can stop the check after all four files exist.
+        # A disconnect can stop a check after all the fit files exist.
         comparison = directory / 'comparison.json'
         verified = False
-        if len(done) == 4 and resumable and comparison.is_file():
-            current = pruned_winners.load(root, ledger.read_settings(root), TASK, 0, method='none')
-            if json.loads(comparison.read_text()) != _comparison(directory, current, done):
+        review = review_revision is not None
+        if review and len(done) != 2:
+            raise ValueError('Missing a saved hERG Ki score or rebuilt feature selection')
+        if len(done) == len(_models(directory)) * len(aug.METHODS) and resumable and (comparison.is_file() or review):
+            current = pruned_winners.load(root, ledger.read_settings(root), TASK, 0, method='none',
+                                          verify=directory.name.startswith(ADDED_PREFIX))
+            expected = _comparison(directory, current, done)
+            if comparison.is_file() and json.loads(comparison.read_text()) != expected:
                 raise ValueError('The final comparison with the original search changed. '
                                  'Check the hERG Ki fold and the last attempt.')
             verified = True
         return info['revision'] if resumable else None, saved, done, verified
+
+
+def review_added(root, directory, *, revision):
+    """Check both saved SVM fits against the original fold without publishing or fitting."""
+    if not revision or (root / 'logs').is_symlink() or not directory.name.startswith(ADDED_PREFIX):
+        raise ValueError('Expected the private hERG Ki SVM examples and their original code')
+    source_run(root)
+    _, _, done, _ = _read_attempt(root, directory, review_revision=revision)
+    return done
+
+
+def _added_coverage(done):
+    for r in done:
+        if not r['added']:
+            print(f"  {r['method']} | kept the original features. No added feature reached the rebuild.")
 
 
 def progress(root, directory=None, *, interrupted=False):
@@ -207,23 +310,28 @@ def progress(root, directory=None, *, interrupted=False):
                 return False
             directory = max(attempts, key=lambda p: p.stat().st_mtime_ns)
         revision, saved, done, verified = _read_attempt(root, directory)
-        print(f'hERG Ki | {directory.name} | {saved}/4 scores saved | '
-              f'{len(done)}/4 feature checks recorded and unchanged')
+        total = len(_models(directory)) * len(aug.METHODS)
+        which = 'added-features' if directory.name.startswith(ADDED_PREFIX) else 'augmentation'
+        print(f'hERG Ki | {directory.name} | {saved}/{total} scores saved | '
+              f'{len(done)}/{total} feature checks recorded and unchanged')
         for fit_record in done:
             print(f"  {fit_record['model']} {fit_record['method']} | "
                   f"inner RMSE {fit_record['score']:.6g} | {fit_record['features']} features "
                   f"including {fit_record['added']} added")
+        if which == 'added-features':
+            _added_coverage(done)
         if not revision:
             print('  This check cannot resume without the original inputs and environment. '
-                  'Start a separate check using --only augmentation --use-remaining.')
+                  f'Start a separate check using --only {which} --use-remaining.')
             return False
-        if len(done) == 4 and not verified:
+        detail = revision[:14] if revision.startswith('files-') else revision[:8]
+        if len(done) == total and not verified:
             print('  Missing final comparison with the original hERG Ki search. Check the last log.')
         if interrupted or not verified:
-            print(f"  If interrupted, use revision {revision[:8]} and "
-                  f"add --resume-augmentation {directory.name}")
+            print(f"  If interrupted, use revision {detail} and "
+                  f"use --only {which} --resume-augmentation {directory.name}")
             return False
-        print(f'  Final comparison with the original hERG Ki fold verified on revision {revision[:8]}.')
+        print(f'  Final comparison with the original hERG Ki fold verified on revision {detail}.')
         return True
     except BlockingIOError:
         print(f'hERG Ki | {directory.name} is in use. Check its progress after the current fit finishes.')
@@ -232,7 +340,7 @@ def progress(root, directory=None, *, interrupted=False):
     return False
 
 
-def fit(task, model, grid, data, train, held, saved, method, cache):
+def fit(task, model, grid, data, train, held, saved, method, cache, *, verify_selection=False):
     from experiments import _shared
     from experiments.papers import clean_read
     from kirby.find_best_hybrid import BUILTIN_METRICS, _cache_root_override
@@ -283,7 +391,10 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
         if best['score_mean'] != score or best['blueprint'].augmentation_strategy != method:
             raise ValueError(f'Changed {method} score or setting after reading {file}')
         if output.exists():
-            return _finished(output, request, file, model, method, spec.metric, score)
+            record = _finished(output, request, file, model, method, spec.metric, score)
+            if verify_selection:
+                _selected_features(record, actual)
+            return record
         print(f'Rebuild features | {model} {method} | {time.monotonic()-start:.1f} s elapsed', flush=True)
         # Reproduce the predictive rebuild used in C02. Admission of extra
         # features depends on this model's validation RMSE on training data.
@@ -291,6 +402,14 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
         metric_fn, lower = BUILTIN_METRICS[spec.metric]
         factory = _shared.get_model_factories(
             [model], task_type=spec.task_type, n_samples=len(train))[model]
+        if verify_selection:
+            # C02 compares training features before rebuilding on held-out samples.
+            chosen, _ = _shared._distinct_feature_hybrids(
+                [dict(best, aug_condition=method, label=method)], 1, reps=data['reps'],
+                labels=labels, groups=groups, train_idx=train, augmentations=extra,
+                model=model, dataset_name=task, task_type=spec.task_type, metric=spec.metric,
+                domain=None, lower_is_better=lower)
+            selected, = chosen
         tr, va, info = _shared.build_fold_hybrid(
             views, {k: v[held] for k, v in data['reps'].items()}, labels[train],
             bp, groups=groups[train], precomputed_alloc_scores=bp.rep_scores,
@@ -301,7 +420,14 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
             or not np.isfinite(tr).all() or not np.isfinite(va).all()):
         raise ValueError(f'Missing or invalid features for {model} {method}')
     settings = dict(experiments_search='pruned', searches={'pruned': {aug.FIELD: list(aug.METHODS)}})
-    counts = selected_features.feature_counts(info)
+    selection = {}
+    if verify_selection:
+        counts = selected_features.checked_rebuild(
+            selected, info, tr.shape[1], f'{task} {model} {method}', evidence=selection)
+        selection['features_by_rep'] = counts
+        selection['feature_signature'] = json.loads(json.dumps(selection['feature_signature']))
+    else:
+        counts = selected_features.feature_counts(info)
     record = dict(features_by_rep=counts, **selected_features.expected(settings, task, 'paper2', 'c02'))
     selected_features.add_widths(record, method, extra)
     with selected_features.checking(settings, task, 'paper2', 'c02', record):
@@ -315,10 +441,32 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
     result = dict(model=model, method=method, budget=budget, features=tr.shape[1], added=added,
                   admission_scores=scores,
                   metric=spec.metric, score=score, seconds=round(time.monotonic() - start, 2),
-                  inputs=actual['augmentation'], configuration=grid, db=str(file))
+                  inputs=actual['augmentation'], configuration=grid, db=str(file), **selection)
+    if verify_selection:
+        _selected_features(result, actual)
     result['verified_sha256'] = _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
     _publish(output, result)
     return result
+
+
+def _revision(repo, paths):
+    """A private copy has no Git history. Bind restarts to every file in that copy."""
+    marker = repo / '.kirby-augmentation.json'
+    if not marker.exists() and not marker.is_symlink():
+        return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True, timeout=5).strip()
+    if (repo / '.git').exists() or marker.is_symlink() or not marker.is_file():
+        raise ValueError('Expected an isolated private copy for the augmentation check')
+    expected = json.loads(marker.read_text())
+    actual = {}
+    for path in repo.rglob('*'):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError(f'Unexpected file in the private augmentation check at {path}')
+        if path.is_file() and path != marker:
+            actual[path.relative_to(repo).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if (actual != expected or 'setup.sh' not in actual
+            or any(path.relative_to(repo).as_posix() not in actual for path in paths)):
+        raise ValueError('The files in the private augmentation check changed')
+    return 'files-' + _digest(actual)
 
 
 def evidence(root):
@@ -332,7 +480,7 @@ def evidence(root):
              aug.__file__, pruned_winners.__file__)]
     if any(not p.is_relative_to(repo) for p in paths):
         raise ValueError(f'Check imported files for {repo}. Set PYTHONPATH to its src and tests directories')
-    rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True, timeout=5).strip()
+    rev = _revision(repo, paths)
     keys = ['SLURM_JOB_ID', 'SLURM_CPUS_PER_TASK', 'SLURM_MEM_PER_NODE', 'OMP_NUM_THREADS',
             'KIRBY_LGBM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'KIRBY_DATA_DIR',
             'KIRBY_CACHE_DIR', 'KIRBY_SEARCH_SPACE', 'KIRBY_SEARCH_PRUNING']
@@ -380,7 +528,7 @@ def check(root, directory, resume=False):
     session()
     current = source_run(root)
     if (directory.is_symlink() or directory.resolve().parent != root / 'logs'
-            or not directory.name.startswith('check_augmentation_')
+            or not directory.name.startswith((STANDARD_PREFIX, ADDED_PREFIX))
             or Path(os.environ.get('KIRBY_PAPERS_RUN', '')).resolve() != root
             or os.environ.get('KIRBY_STANDARD_PRUNED') != '1'):
         raise ValueError('Expected a private directory and the original search environment')
@@ -404,12 +552,14 @@ def _examples(root, directory, settings):
     print(f'{TASK} | {len(train)} training molecules | {len(held)} held out | '
           f'{len(data["augmentations"])} donor views | checks only', flush=True)
     results = []
-    for model, grid in requests(original):
+    examples = [('svm', added_grid())] if directory.name.startswith(ADDED_PREFIX) else requests(original)
+    for model, grid in examples:
         for method in aug.METHODS:
             cache = directory / f'{model}_{method}'
             cache.mkdir(exist_ok=True)
             os.environ['KIRBY_CACHE_DIR'] = str(cache)
-            saved_fit = fit(TASK, model, grid, data, train, held, saved, method, cache)
+            saved_fit = fit(TASK, model, grid, data, train, held, saved, method, cache,
+                            verify_selection=directory.name.startswith(ADDED_PREFIX))
             results.append(saved_fit)
             print(f"Read back | {model} {method} | budget {saved_fit['budget']} | "
                   f"{saved_fit['features']} features including {saved_fit['added']} added | "

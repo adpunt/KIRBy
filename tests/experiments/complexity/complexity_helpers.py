@@ -1197,7 +1197,8 @@ def run_all(dataset_name: str, output_dir: str,
                     try:
                         if _prev.get('reduced_search_id') != record_id(dataset_name):
                             raise ValueError('Different reduced search settings')
-                        paper2_views.check_loaded(_prev, exp_id, data, config['n_splits'])
+                        paper2_views.check_loaded(_prev, exp_id, data, config['n_splits'],
+                                                  seed=config.get('seed', 42))
                         validate(_prev, dataset_name, exp_id, {
                             'n_outer_folds': config['n_splits'],
                             'paper2': {'c16_sweeps': json.loads(os.environ.get('KIRBY_C16_SWEEPS', '{}')),
@@ -1266,6 +1267,8 @@ def run_all(dataset_name: str, output_dir: str,
         _c05_reps = os.environ.get('KIRBY_C05_REPEATS')
         if _c05_reps and exp_id == 'c05':
             kwargs['n_repeats'] = int(_c05_reps)
+        if exp_id in ('c01', 'c04') and force_rerun and os.environ.get('KIRBY_PAPER2_TASK'):
+            kwargs['force_rerun'] = True
         if exp_id == 'c08':
             kwargs['c02_results_dir'] = output_dir
         elif exp_id == 'c09':

@@ -19,6 +19,18 @@ def enabled(settings):
     return value
 
 
+def prediction_source(settings):
+    """Describe the saved source without inferring a choice from an open comparison."""
+    if enabled(settings):
+        return ('Check prediction source | This run explicitly uses Full at the budget chosen by Pruned. '
+                'Both papers call for Pruned and Reduced. Keep earlier results separate.')
+    source = settings.get('experiments_search')
+    if source != 'pruned':
+        return f'Check prediction source | {source or "unset"} | Both papers call for Pruned and Reduced.'
+    return ('Both papers | Best hybrid from Pruned, or from Reduced when the experiment '
+            'requires a new search. Full is a comparison only.')
+
+
 class Comparison(NamedTuple):
     model: str
     budget: int

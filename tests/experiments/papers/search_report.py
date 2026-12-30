@@ -12,6 +12,18 @@ def _time(seconds):
     return 'time unavailable' if seconds is None else f'{seconds:g} seconds'
 
 
+def _undefined_general(source):
+    for method, counts in source.get('undefined_spearman', {}).items():
+        label = 'original' if method == 'none' else method
+        print(f"  General | {label} | Undefined Spearman | {counts['pruning']} during pruning "
+              f"| {counts['all']} after all inner folds | excluded from ranking")
+
+
+def _undefined_comparison(result):
+    n = result.get('undefined_spearman', 0)
+    return f' | {n} undefined Spearman excluded from ranking' if n else ''
+
+
 def completed_pruned(current, *, show_scores=True):
     """Check each recorded search independently, even while the other methods are running."""
     from experiments.papers import main_augmentation as aug
@@ -66,6 +78,7 @@ def completed_pruned(current, *, show_scores=True):
                     scores.append(f"{model} {result['score']:.8g} at {budgets} features")
                 print(f'{name} | fold {fold} | {label} | {metric}, {direction} is better | '
                       + ' | '.join(scores) + f" | {_time(unit.get('seconds'))}")
+                _undefined_general(source)
     noun = 'search' if recorded == 1 else 'searches'
     fold_noun = 'fold' if folds == 1 else 'folds'
     print(f'Verified {verified} of {recorded} recorded pruned {noun} | '
@@ -101,7 +114,7 @@ def _comparison(data):
     print(f"    {data['budget']} features | pruned {data['pruned_score']} {metric} "
           f"| full {data['full_score']} {metric} | full gain {gain:+} {metric}")
     print(f"    Shared winning blueprint {shared} | {count} winning {noun} in the full search "
-          f"| {data['configurations']} configurations | full search {_time(data['seconds'])}")
+          f"| {data['configurations']} configurations | full search {_time(data['seconds'])}{_undefined_comparison(data)}")
 
 
 def _fast(settings, name, key, source):
@@ -310,6 +323,7 @@ def _task(current, name, detailed, *, matched=False, summary=False):
             print(f"Fold {fold} | inner {source['metric']}, {direction} is better "
                   + (f"| pruned unit across all models and budgets {_time(work.get('seconds'))}"
                      if len(methods) == 1 else '| all requested conditions'))
+            _undefined_general(source)
             for model, selected in sorted(source['models'].items()):
                 _scores(model, selected, source['metric'])
                 if fold in fast:
@@ -319,14 +333,14 @@ def _task(current, name, detailed, *, matched=False, summary=False):
                     timing = fast_units[P.SEARCH_UNIT.format(fold=fold)].get('seconds')
                     print(f"    Fast best {result['score']} {source['metric']} | {label} "
                           f"| {result['configurations']} configurations "
-                          f"| entire fast fold {_time(timing)}")
+                          f"| entire fast fold {_time(timing)}{_undefined_comparison(result)}")
                 if (fold, model) in reduced:
                     result = reduced[fold, model]
                     timing = 'resumed' if result['resumed'] else 'elapsed'
                     print(f"    Reduced best {result['score']} {source['metric']} "
                           f"| loss against pruned {result['loss_against_pruned']:+} "
                           f"| {result['configurations']} configurations "
-                          f"| {timing} {_time(result['seconds'])}")
+                          f"| {timing} {_time(result['seconds'])}{_undefined_comparison(result)}")
                 if (fold, model) in comparisons:
                     full = comparisons[fold, model]
                     _comparison(full)

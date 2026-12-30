@@ -876,7 +876,9 @@ def refresh_live_jobs(force=False):
             and time.time() - _LIVE['t'] < LIVE_TTL_S):
         return _LIVE['jobs']
     user = os.environ.get('USER') or os.environ.get('LOGNAME') or ''
-    cmd = ['squeue', '-h', '-u', user, '-o', '%i %T %j', '-M', 'arc,htc']
+    # this_job() records SLURM_JOB_ID. Use the individual allocation ID
+    # even when a worker started in an allocation from a job array.
+    cmd = ['squeue', '-h', '-u', user, '-o', '%A %T %j', '-M', 'arc,htc']
     if papers:
         # A cluster with no jobs must still identify itself in the report.
         cmd.remove('-h')
@@ -900,6 +902,7 @@ def refresh_live_jobs(force=False):
             return None
     jobs, cluster = {}, 'slurm'
     view_jobs = set()
+    arc_workers = set()
     complete = combined and not getattr(r, 'stderr', '').strip()
     for ln in r.stdout.splitlines():
         ln = ln.strip()
@@ -918,18 +921,27 @@ def refresh_live_jobs(force=False):
             continue
         jid, state = fields[:2]
         if state in ('RUNNING', 'PENDING', 'CONFIGURING', 'COMPLETING', 'SUSPENDED', 'REQUEUED'):
-            jobs.setdefault(cluster, set()).add(jid.split('_')[0])
+            jobs.setdefault(cluster, set()).add(jid)
         # Match the submission check, which reserves every listed view name.
         # A held requeue can reserve a view without being a live worker.
         if len(fields) == 3 and fields[2].startswith('kpv_'):
             view_jobs.add(fields[2])
+        if (cluster == 'arc' and state in ('RUNNING', 'CONFIGURING', 'PENDING')
+                and len(fields) == 3 and fields[2].startswith('kpw_')):
+            arc_workers.add((jid, state, fields[2]))
     # Partial reports still supply job IDs for liveness. Missing reservations
     # can only be ruled out if both clusters returned their job names.
     complete = complete and 'arc' in jobs and 'htc' in jobs
     _LIVE.update(t=time.time(), queried=queried, jobs=jobs, papers_failed=False,
+                 arc_workers=arc_workers if complete else None,
                  view_jobs=view_jobs if complete else None)
     _ALIVE_CACHE.clear()
     return jobs
+
+
+def arc_papers_workers():
+    """Names from the same completed Slurm query used for the current claim."""
+    return _LIVE.get('arc_workers') if _LIVE.get('jobs') is not None else None
 
 
 def queued_view_jobs():

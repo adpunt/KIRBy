@@ -110,3 +110,70 @@ def test_shared_ledger_keeps_its_original_lookup(worker, monkeypatch):
     assert base.refresh_live_jobs(force=True) is None
     assert base.refresh_live_jobs() == {'arc': {'10'}, 'htc': set()}
     assert len(calls) == 3 and all('-h' in cmd for cmd in calls)
+
+
+@pytest.mark.parametrize('case', [
+    'long', 'equal', 'medium', 'other_run', 'other_cluster', 'incomplete', 'expired',
+    'step_closed', 'priority_hold', 'requested', 'no_time', 'large_memory', 'no_timing',
+    'new_claim', 'later_attempt', 'out_of_time',
+])
+def test_long_arc_allocation_and_the_same_run(worker, monkeypatch, case):
+    from experiments.papers import search_start, worker_queue
+
+    current, calls, replies = worker
+    job = 'arc:10:node:1'
+    name = worker_queue.prefix(current.root)
+    other = worker_queue.prefix(current.root / 'elsewhere') if case == 'other_run' else name
+    shorter = 259200 if case == 'equal' else 172800
+    arc = ARC.replace('10 RUNNING kp', f'10 RUNNING {name}259200')
+    pending = f'11 PENDING {other}{shorter}\n'
+    listing = arc + (HTC + pending if case == 'other_cluster' else pending + HTC)
+    replies.append(arc + pending if case == 'incomplete' else listing)
+    base.refresh_live_jobs(force=True)
+    assert len(calls) == 1
+    monkeypatch.setenv('SLURM_JOB_PARTITION', 'medium' if case == 'medium' else 'long')
+
+    def stage(key):
+        return current.stage_of(current.row('logd'), key)
+
+    step = plan.PRETRAINING_COMPARISON
+    config = current.settings()
+    config['open'].update(search_pruned=True, pretraining_searches=case != 'step_closed')
+    config[search_start.TASKS] = ['logd']
+    config['experiments_search'] = 'pruned'
+    for search in plan.SEARCHES:
+        ledger._search_reps(config, search, create=True)
+    later = tuple(n for n in plan.BACK_OF_QUEUE if n != step)
+    monkeypatch.setattr(plan, 'BACK_OF_QUEUE', later + (step,) if case == 'priority_hold' else later)
+    monkeypatch.setattr(views, 'check_complete', lambda *a, **kw: None)
+    monkeypatch.setattr(current, 'settings', lambda reload=True: config)
+    stage('reps')['units']['reps'].update(status='ok', attempts=1)
+    stage('reps')['status'] = 'done'
+    units = stage(step)['units']
+    for key in ('search_f0', 'search_f1', 'search_f2', 'search_f3'):
+        units[key].update(status='ok', attempts=1, seconds=None if case == 'no_timing' else 171000)
+    if case != 'no_time':
+        current.set_remaining_wall(170000 if case == 'expired' else 258900)
+    mem = 128 if case == 'large_memory' else 64
+    row = current.row('logd')
+    requested = 'logd' if case == 'requested' else None
+    assert current.claim(job, 'node', requested, mem) == 'logd'
+    picked, keys = current.work_stage(row, mem)
+    if case in ('long', 'new_claim', 'later_attempt', 'out_of_time'):
+        assert picked['name'] == step and keys == ['search_f4']
+        if case == 'later_attempt':
+            current.worker_failures.add(('logd', step, 'search_f4'))
+        elif case == 'out_of_time':
+            current.set_remaining_wall(170000)
+        elif case == 'new_claim':
+            units['search_f4'].update(status='running', job='arc:11:node:1', attempts=1)
+        if case != 'long':
+            assert not current.work_stage(row, mem)[1]
+            current.release('logd', job)
+            assert current.claim(job, 'node', mem_gb=mem) == 'logd'
+            assert current.work_stage(row, mem)[0]['name'] == 'search_pruned'
+    else:
+        assert picked['name'] == 'search_pruned' and keys
+    # No new Slurm call inside the ledger lock. Ordering never starts a fit.
+    assert len(calls) == 1
+    assert units['search_f4']['attempts'] == int(case == 'new_claim')

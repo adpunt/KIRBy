@@ -1,6 +1,7 @@
 """Check failed antibody fits against saved training data without retrying ledger calculations."""
 import argparse
 import io
+import json
 import os
 from pathlib import Path
 import pickle
@@ -21,7 +22,7 @@ from experiments.papers import (audit, full_check, ledger, representation_cache,
                                 saved_search, search_inputs, training_views)
 
 TASK = 'ginkgo_acsins'
-TASKS = antibody_diagnostic.TASKS
+TASKS = antibody_diagnostic.CHECKS
 _CONFIG = r'([\w.-]+)/([\w.-]+)/([\w.-]+)/b=(\d+)/ev=([\w.-]+)'
 FAILED = re.compile(r'fold-0 eval FAILED \[' + _CONFIG + r'\]')
 INCOMPLETE = re.compile(r'Incomplete search at ' + _CONFIG + r':')
@@ -64,9 +65,24 @@ def failure(log):
 def recorded_failure(root, task, fold, saved):
     log = root / 'logs' / f'{task}__search_pruned__search_f{fold}.log'
     full_check._plain(root, log)
+    # Warnings flushed after a failure can be longer than the old 64 KiB limit.
+    # Keep only the evidence used by _failure, including unrelated tracebacks
+    # that would rule out an allocation error on every inner fold.
+    before = audit._stamp(log)
+    header = re.compile(rb'=== \d{4}-\d\d-\d\d ')
+    markers = (b'fold-0 eval FAILED [', b'Incomplete search at ', b'No finite score for ',
+               b'Traceback (most recent call last):', b'ValueError:')
+    evidence = bytearray()
     with log.open('rb') as stream:
-        stream.seek(max(0, stream.seek(0, 2) - 65536))
-        return _failure(stream.read().decode(errors='replace'), saved)
+        for line in stream:
+            if b'=== ' in line and header.search(line):
+                evidence.clear()
+                evidence.extend(line)
+            elif any(token in line for token in markers):
+                evidence.extend(line)
+    if before != audit._stamp(log):
+        raise ValueError(f'Changed search log during the check. Check {log}')
+    return _failure(evidence.decode(errors='replace'), saved)
 
 
 def _reason(message, settings):
@@ -92,6 +108,69 @@ def _configuration(details, grid, names):
     if not counts:
         raise ValueError('The logged configuration differs from the saved search')
     return model, choice, counts
+
+
+def _check_gp_allocation(train, labels, it, iv, inner):
+    """Repeat only the internal GP fits, using the vector search's own preprocessing."""
+    from sklearn import gaussian_process
+    from kirby import _undefined_spearman
+    from kirby.find_best_hybrid import (_prediction_failure, _scale_and_fill_fold,
+                                        BUILTIN_METRICS)
+    from kirby.hybrid import _evaluate_allocation
+
+    # The evaluator returns None for several different exceptions. Observe the
+    # original calls in this isolated diagnostic, leaving the fit unchanged.
+    class ObservedGP(gaussian_process.GaussianProcessRegressor):
+        def fit(self, *args, **kwargs):
+            try:
+                return super().fit(*args, **kwargs)
+            except Exception as exc:
+                observed['error'] = f'fit failed with {type(exc).__name__}'
+                raise
+
+        def predict(self, x, *args, **kwargs):
+            try:
+                result = super().predict(x, *args, **kwargs)
+            except Exception as exc:
+                observed['error'] = f'prediction failed with {type(exc).__name__}'
+                raise
+            observed['inputs'] = self, x
+            return result
+
+    validation = labels[iv]
+    counts = {'constant': 0, 'finite': 0, 'other': 0}
+    for name, x in train.items():
+        observed = {}
+        x_train, x_val, _ = _scale_and_fill_fold(x[it].copy(), x[iv].copy())
+        with patch.object(gaussian_process, 'GaussianProcessRegressor', ObservedGP):
+            score, predictions = _evaluate_allocation(
+                x_train, x_val, labels[it], validation, internal_evaluator='gp',
+                return_predictions=True, is_clf=False, graded_out={}, groups_train=None)
+        reason = observed.get('error', 'no predictions returned')
+        kind = 'other'
+        if predictions is not None and np.isfinite(score) and 'error' not in observed:
+            if 'inputs' not in observed:
+                raise ValueError('Could not check internal GP predictions')
+            model, scaled_val = observed['inputs']
+            if _undefined_spearman.constant(validation, predictions):
+                kind = 'constant'
+                reason = 'constant predictions'
+            elif (np.shape(predictions) == validation.shape and np.isfinite(predictions).all()
+                  and np.isfinite(validation).all() and len(np.unique(validation)) > 1):
+                score = BUILTIN_METRICS['spearman'][0](validation, predictions)
+                if np.isfinite(score):
+                    kind = 'finite'
+                reason = f'Spearman {score:.8g}'
+            else:
+                reason = 'check validation labels and predictions'
+            reason += ' | ' + _prediction_failure(model, scaled_val, validation, predictions)
+        counts[kind] += 1
+        print(f'  Internal GP | {name} | {reason}', flush=True)
+    print(f'  Allocation check | Inner fold {inner} | {len(train)} views | '
+          f'{len(it)} training samples | '
+          f'{len(iv)} validation samples | {counts["constant"]} constant predictions | '
+          f'{counts["finite"]} finite Spearman | {counts["other"]} other failures', flush=True)
+    return counts
 
 
 def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
@@ -125,7 +204,11 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
 
     # The internal evaluator uses both parts of the split. Feature importance
     # uses only the samples kept for training, in the order used by _run_search.
-    scores = load('alloc', evaluator, _fold_input_hash(train, y[tr], it, iv))['metric_scores']['spearman']
+    allocation = load('alloc', evaluator, _fold_input_hash(train, y[tr], it, iv))
+    scores = allocation['metric_scores']['spearman']
+    if (evaluator == 'gp' and all(np.isnan(v) for v in scores.values())
+            and not all(np.isfinite(x) for x in allocation['default_scores'].values())):
+        raise ValueError('A missing internal GP fit cannot confirm constant predictions')
     if importance is None:
         return None, scores
     inputs = {name: x[it] for name, x in train.items()}
@@ -221,31 +304,62 @@ def _completed_views(path, reps, saved):
                    f'with {count or "all"} views'), bp
 
 
-def _check_saved_views(path, reps, labels, groups, saved):
+def _check_saved_views(path, reps, labels, groups, saved, *, check_allocation=False, gp_checks=None):
     """Check completed fits that can supply votes before pruning chooses the remaining fits."""
     from kirby import _view_order
+    from kirby.hybrid import NAMED_ALLOCATIONS
 
     cache = path.parent.parent
     full_check._plain(cache, path)
-    if not path.exists():
-        return
-    if not path.is_file() or path.stat().st_nlink != 1:
-        raise ValueError(f'Check the original search database at {path}')
-    before = audit._search_stamp(path)
-    completed = list(_completed_views(path, reps, saved))
-    if not completed:
+    completed = []
+    if path.exists():
+        if not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError(f'Check the original search database at {path}')
+        before = audit._search_stamp(path)
+        completed = list(_completed_views(path, reps, saved))
+    if not completed and not check_allocation:
         return
     grid, metric = saved['general'], saved['metric']
     # An evaluator with no completed fits can still determine whether
     # another evaluator's completed fit survives pruning.
     fitted = {bp.internal_evaluator for _, bp in completed if bp.rep_count}
-    voters = {ev for model in grid['models']
-              for _, _, _, ev, count in saved_search._order(grid, reps, model) if count}
+    methods = {(method, ev, count) for model in grid['models']
+               for method, _, _, ev, count in saved_search._order(grid, reps, model)}
+    voters = {ev for _, ev, count in methods if count}
+    # A constant final prediction can be recorded. Missing scores for every
+    # view prevent construction of a performance-weighted hybrid in the first place.
+    weighted = {ev for method, ev, _ in methods
+                if NAMED_ALLOCATIONS.get(method, (method,))[0] in
+                ('performance_weighted', 'weighted_global')}
     n_votes = inner_count(saved, True)
     alloc = {}
+    missing = []
     for i, (tr, _) in enumerate(_inner_splits(labels, groups, saved)):
-        for ev in sorted(voters if i < n_votes else fitted):
-            _, alloc[i, ev, metric] = _scores(cache, path.stem, reps, labels, groups, tr, i, ev, None)
+        for ev in sorted((voters | weighted if check_allocation else voters) if i < n_votes else fitted):
+            _, scores = _scores(cache, path.stem, reps, labels, groups, tr, i, ev, None)
+            if (check_allocation and i < n_votes and ev in weighted
+                    and not any(np.isfinite(value) for value in scores.values())):
+                if ev == 'gp':
+                    from kirby.find_best_hybrid import _training_split
+                    from kirby.hybrid import internal_holdout_split
+                    indices = internal_holdout_split(len(tr), labels[tr], groups[tr], dataset_name=path.stem)
+                    observed = _check_gp_allocation(
+                        {k: _training_split(x, tr)[0] for k, x in reps.items()}, labels[tr], *indices, i)
+                    if (gp_checks is not None and set(scores) == set(reps)
+                            and all(np.isnan(v) for v in scores.values())
+                            and observed == dict(constant=len(reps), finite=0, other=0)):
+                        it, iv = indices
+                        gp_checks[i] = dict(training=len(it), samples=len(iv), views=sorted(reps),
+                                            distinct_labels=int(np.unique(labels[tr][iv]).size),
+                                            distinct_predictions=1)
+                        alloc[i, ev, metric] = scores
+                        continue
+                missing.append(f'No usable {ev} allocation scores on pruning fold {i}')
+            alloc[i, ev, metric] = scores
+        if missing and i + 1 == n_votes:
+            raise ValueError(' | '.join(missing))
+    if not completed:
+        return
     changed = _view_order.changes({'all': reps}, voters, grid['rep_counts'],
                                   saved['inner_folds'], alloc, metric)
     for description, bp in completed:
@@ -281,21 +395,33 @@ def _check_saved_views(path, reps, labels, groups, saved):
         raise ValueError(f'Saved search changed during the check at {path}')
 
 
-def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, *, expected=None):
+def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, *,
+           expected=None, constants=None, gp_checks=None, alternative=False):
     """Only the outer training samples reach the original fit function."""
-    from kirby import _view_order
+    from kirby import _undefined_spearman, _view_order
     from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
                                         _evaluate_hybrid_config, get_model)
     model, (alloc, budget, imp, ev), counts = logged
     splits = _inner_splits(labels, groups, saved)
     metric, lower = BUILTIN_METRICS['spearman']
     previous, current_failures, compared = {}, 0, 0
+    changed = False
     selected = splits[:inner_count(saved, pruning)]
+    blocked = set()
+    if gp_checks is not None and (ev != 'gp' or not pruning or not expected
+                                  or not expected.startswith('allocation:')
+                                  or set(gp_checks) != set(range(len(selected)))):
+        raise ValueError('Cannot confirm the internal GP on every pruning fold')
     for i, (tr, va) in enumerate(selected):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
               f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
         ranks, scores = _scores(cache, namespace, reps, labels, groups, tr, i, ev, imp)
         changes = _view_order.changed_selections(reps, scores, counts)
+        changed |= bool(changes)
+        evidence = None
+        if gp_checks is not None:
+            stats = {k: gp_checks[i][k] for k in ('samples', 'distinct_labels', 'distinct_predictions')}
+            evidence = {(i, ev, name): stats for name in gp_checks[i]['views']}
 
         def fit(count, selection):
             try:
@@ -306,13 +432,31 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, 
                     seed=saved['seed'], augmentation_strategy='none', precomputed_folds=splits,
                     importance_cache={(i, imp): ranks}, alloc_cache={(i, ev, 'spearman'): scores},
                     fold_indices=[i], rep_count=count, task_type='regression', dataset_name=namespace,
-                    require_complete_search=True, use_hybrid_eval_cache=False)
+                    require_complete_search=True, use_hybrid_eval_cache=False,
+                    allocation_constants=evidence)
                 if not np.isfinite(result['score_mean']):
                     raise ValueError('Undefined Spearman correlation')
                 print(f'  Representation count {count or "all"} | {selection} | '
                       f'Spearman {result["score_mean"]:.8g}', flush=True)
                 return True
             except ValueError as exc:
+                if (gp_checks is not None and selection == 'same views'
+                        and isinstance(exc, _undefined_spearman.ConstantPredictions)):
+                    names = sorted(_view_order.ranked(reps, scores)[:count])
+                    if (exc.evidence['fold_scores'] == [None] and exc.evidence['features_by_fold'] == [None]
+                            and exc.evidence['constant'] == {str(i): dict(stats, allocation_views=names)}):
+                        blocked.add((count, i))
+                        print(f'{antibody_diagnostic.REFUSED}{count or "all"} | {json.dumps(names)}', flush=True)
+                        return True
+                if (isinstance(exc, _undefined_spearman.ConstantPredictions)
+                        and constants is not None and expected == 'score' and selection == 'same views'
+                        and exc.evidence.get('fold_scores') == [None]
+                        and exc.evidence.get('constant') == {str(i): {
+                            'samples': len(va), 'distinct_labels': np.unique(labels[va]).size,
+                            'distinct_predictions': 1}}):
+                    constants.add((count, i))
+                    print(f'{antibody_diagnostic.UNDEFINED}{count or "all"} | {exc}', flush=True)
+                    return True
                 print(f'  Check | {selection} | representation count {count or "all"} | {exc}', flush=True)
                 if selection == 'previous selection':
                     reason = _reason(str(exc), (model, alloc, imp, str(budget), ev))
@@ -342,11 +486,26 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, 
                       f'on inner fold {i}. Check the other folds before retrying.', flush=True)
     if not compared:
         raise ValueError('No matching antibody fits checked')
-    print(f'  Current selection | {compared - current_failures}/{compared} fits with finite Spearman',
-          flush=True)
+    if gp_checks is not None:
+        if (changed or len(blocked) != compared or current_failures or
+                expected not in {f'allocation:{count or len(reps)}' for count in counts}):
+            raise ValueError('Could not reproduce the recorded allocation failure')
+        print(f'  Current selection | {compared}/{compared} allocations undefined', flush=True)
+        return 0, 0
+    undefined = len(constants or ())
+    finite = compared - current_failures - undefined
+    extra = f' | {undefined} with constant predictions' if undefined else ''
+    print(f'  Current selection | {finite}/{compared} fits with finite Spearman{extra}', flush=True)
+    if alternative and current_failures:
+        raise ValueError('A fit failed while checking an alternative internal evaluator')
+    if alternative and changed:
+        raise ValueError('The alternative selected different views from the saved scores')
+    if constants and (changed or not set(counts).difference(c for c, _ in constants)):
+        print('  Check the view selection and require a finite alternative on every checked fold.')
+        current_failures += undefined
     previous_failures = sum(len(reasons) for count, reasons in previous.items()
                             if matches(reasons, expected, len(selected), str(count or 'all')))
-    if not current_failures and not previous_failures:
+    if not alternative and not current_failures and not previous_failures and not constants:
         print('  The error did not recur on these saved inputs. Keep the failed record for review.')
     return current_failures, previous_failures
 
@@ -358,6 +517,31 @@ def matches(reasons, expected, n_folds, count=None):
     if expected == 'score':
         return set(reasons.values()) == {'score'}
     return expected is None and bool(reasons)
+
+
+def _alternative_choices(saved, logged):
+    """Only vary the internal evaluator within this model's original configurations."""
+    model, (method, budget, importance, _), counts = logged
+    choices = {}
+    for a, b, imp, ev, count in saved_search._order(saved['general'], saved['view_order'], model):
+        if (a, b, imp) == (method, budget, importance) and ev != 'gp':
+            choices.setdefault(ev, []).append(count)
+    return [ev for ev in choices if choices[ev] == counts]
+
+
+def _allocation_replay(db, reps, labels, groups, saved, logged, expected, gp_checks):
+    """Reproduce the refusal, then look for a complete comparison at the same budget."""
+    args = db.parent.parent, db.stem, reps, labels, groups, saved
+    _check_saved_views(db, reps, labels, groups, saved, check_allocation=True, gp_checks=gp_checks)
+    replay(*args, logged, expected=expected, gp_checks=gp_checks)
+    model, (method, budget, imp, _), counts = logged
+    for ev in _alternative_choices(saved, logged):
+        print(f'{antibody_diagnostic.ALTERNATIVE}{ev}', flush=True)
+        other = model, (method, budget, imp, ev), counts
+        failed, _ = replay(*args, other, expected='score', constants=set(), alternative=True)
+        if not failed:
+            return
+    raise ValueError('No alternative internal evaluator gave a complete score at the same budget')
 
 
 def check(root, task=TASK):
@@ -396,7 +580,7 @@ def check(root, task=TASK):
         data, _ = load_noise_data(task)
     y, groups = np.asarray(data['labels']), np.asarray(data['groups'])
     splits = nested_cv_outer_folds(data['reps'], y, groups, 5, 42, 'regression')
-    unresolved, unreadable = [], []
+    unresolved, unreadable, reproduced = [], [], []
     for fold in failed:
         try:
             db, _ = search_inputs._paths(settings, task, 'pruned', fold)
@@ -406,6 +590,13 @@ def check(root, task=TASK):
             actual = search_inputs.record(task, sample, tr, held, fold=fold, n=5, seed=42, suffix=None)
             if saved != actual or set(groups[tr]) & set(groups[held]):
                 raise ValueError('Check the training samples, groups, labels, views and settings')
+            work = units[f'search_f{fold}']
+            ang2 = task == antibody_diagnostic.ANG2
+            proof = None
+            if (task in antibody_diagnostic.TASKS
+                    or (ang2 and type(work.get('attempts')) is int
+                        and work['attempts'] == ledger.L_mod.MAX_ATTEMPTS_FAILED)):
+                proof = antibody_diagnostic.evidence(root, task, fold, work, saved)
             details, pruning, expected = recorded_failure(root, task, fold, saved)
             if not expected:
                 print(f'{title} | outer fold {fold} | original cause unconfirmed. No retry offered.')
@@ -414,17 +605,37 @@ def check(root, task=TASK):
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
                   f'{which} | {logged[0]} {logged[1]}', flush=True)
             training = training_views.training_subset(sample['reps'], tr)
-            work = units[f'search_f{fold}']
-            proof = antibody_diagnostic.evidence(root, task, fold, work, saved)
-            current_errors, earlier_errors = replay(
-                cache, db.stem, training, y[tr], groups[tr], saved, logged, pruning, expected=expected)
-            if current_errors:
-                unresolved.append(fold)
-            elif expected and earlier_errors:
-                _check_saved_views(db, training, y[tr], groups[tr], saved)
-                if proof != antibody_diagnostic.evidence(root, task, fold, work, saved):
-                    raise ValueError('Search files changed during the diagnostic')
-                print(f'{antibody_diagnostic.RECOVERED}{task} | {fold} | {proof}', flush=True)
+            constants, gp_checks = set(), {}
+            if task == TASK and pruning and expected and expected.startswith('allocation:'):
+                _allocation_replay(db, training, y[tr], groups[tr], saved, logged, expected, gp_checks)
+            else:
+                current_errors, earlier_errors = replay(
+                    cache, db.stem, training, y[tr], groups[tr], saved, logged, pruning,
+                    expected=expected, constants=constants)
+                if current_errors:
+                    unresolved.append(fold)
+                    continue
+                if (proof is None or not expected or not (earlier_errors or constants)
+                        or (ang2 and (expected != 'score' or not constants))):
+                    if constants:
+                        reproduced.append(fold)
+                    continue
+                _check_saved_views(db, training, y[tr], groups[tr], saved, check_allocation=bool(constants),
+                                   gp_checks=gp_checks if task == TASK and pruning else None)
+            if proof != antibody_diagnostic.evidence(root, task, fold, work, saved):
+                raise ValueError('Search files changed during the diagnostic')
+            if gp_checks:
+                print(antibody_diagnostic.GP_CHECKS + json.dumps(gp_checks, sort_keys=True), flush=True)
+                proof = antibody_diagnostic.ALLOCATION_VERSION + proof
+                marker = antibody_diagnostic.ALLOCATIONS
+            elif constants:
+                proof = antibody_diagnostic.CONSTANT_VERSION + proof
+                marker = antibody_diagnostic.CONSTANTS
+            else:
+                marker = antibody_diagnostic.RECOVERED
+            print(f'{marker}{task} | {fold} | {proof}', flush=True)
+            if constants or gp_checks:
+                reproduced.append(fold)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
             print(f'Cannot check outer fold {fold} | {exc}', flush=True)
             unreadable.append(fold)
@@ -433,7 +644,10 @@ def check(root, task=TASK):
         print(f'{title} | current fit still fails on outer folds ' + ', '.join(map(str, unresolved)))
     if unreadable:
         print(f'{title} | incomplete check on outer folds ' + ', '.join(map(str, unreadable)))
-    if not unresolved and not unreadable:
+    if reproduced:
+        print(f'{title} | constant predictions and finite alternatives on outer folds '
+              + ', '.join(map(str, reproduced)) + '. Full searches still unverified.')
+    elif not unresolved and not unreadable:
         print(f'{title} | finite Spearman for all checked fits with the current views. '
               'The full search is still unverified.')
     return int(bool(unresolved or unreadable))

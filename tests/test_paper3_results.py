@@ -9,6 +9,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / 'src'), str(HERE), str(HERE / 'experiments')]
+from _papers_moleculeace_fixture import example_cutoffs
 from experiments.noise import cliff_rules as cr
 from experiments.papers import paper3_results as checks
 from experiments.papers.plan import CHECKPOINT
@@ -92,13 +93,16 @@ def test_opig_target_and_class_coverage(tmp_path):
     directory = tmp_path / 'moleculeace_benchmark'
     directory.mkdir()
     path = tmp_path / 'opig_moleculeace_cliff_check.json'
+    cutoffs = example_cutoffs(.5)
     scores = [dict(fold=0, scope='per_fold', similarity=s, gap=g, similarity_used_labels=False,
                    both=2, ours_only=1, theirs_only=1, neither=4, n_molecules=8, n_theirs=3,
                    n_ours=3, n_cliff_molecules_ours=3, matthews_correlation=7/15,
+                   n_cliff_pairs_ours=2, n_similar_pairs=5, gap_cutoff_label_units=cutoffs.get(g, 1.),
                    recall_of_their_cliffs=2/3, share_of_ours_in_theirs=2/3)
               for s, need in cr.SIMILARITY_NEEDS.items() if need == 'smiles' for g in cr.GAP_CRITERIA]
     targets = [dict(target=t, n_molecules=10, scope='per_fold', rows=scores, per_fold=[
         dict(fold=0, scope='per_fold', target=t, n_molecules=8, n_cliff_molecules_moleculeace=3,
+             n_unique_smiles=8, label_median_absolute_deviation=.5,
              errors={}, rows=scores)]) for t in sorted(checks.MOLECULEACE_TARGETS)]
     key = 'opig_moleculeace_cliff_check'
     data = dict(n_targets=30, targets_failed=[], gap_comparison='>=', named_only=False,
@@ -108,6 +112,11 @@ def test_opig_target_and_class_coverage(tmp_path):
         source.write_text(t['target'])
         t['_moleculeace_input'] = pair_checkpoints._file(source)
     validate(path, key, data)
+    # Four pairs are possible here, but the other gaps use five for this same similarity rule.
+    scores[0]['n_similar_pairs'] = 4
+    with pytest.raises(ValueError, match='pair counts'):
+        validate(path, key, data)
+    scores[0]['n_similar_pairs'] = 5
     for field in ('matthews_correlation', 'share_of_ours_in_theirs', 'recall_of_their_cliffs'):
         original = scores[0].pop(field)
         with pytest.raises(ValueError, match=field):

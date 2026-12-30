@@ -149,8 +149,8 @@ def _report(unit, model, fold, budget, source, full, timestamp):
                 overlap=any(w in full['winners'] for w in pruned['winners']),
                 full_minus_pruned=delta, full_gain=-delta if source['lower_is_better'] else delta,
                 configurations=full['configurations'], seconds=full['seconds'], db=full['db'],
-                scores_sha256=full['scores_sha256'],
-                source=source)
+                scores_sha256=full['scores_sha256'], source=source,
+                **({'undefined_spearman': full['undefined_spearman']} if 'undefined_spearman' in full else {}))
 
 
 def validate(root, settings, task, unit, data):

@@ -125,7 +125,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
                              filters=dict(rep_pool=expected['rep_pool']))
     scored = len(source.scores[0].folds)
     if complete_grid:
-        _check_grid(source, grid, reps, path)
+        _check_grid(source, grid, reps, path, task=ds)
     if complete_grid or verified_grid is not None:
         constants = full_search_audit._constants(ds)
     mismatch = [k for k, v in expected.items() if source.identity.get(k) != v]
@@ -198,12 +198,35 @@ def _order(grid, reps, model):
                    evaluators, counts)
 
 
-def _check_grid(source, grid, reps, path):
+def _check_grid(source, grid, reps, path, *, task=None):
     """An unpruned search must cover every configuration, including ties."""
+    unranked = {}
+    if task and source.identity['metric'] == 'spearman':
+        from contextlib import closing
+        from kirby import _undefined_spearman
+        from experiments.papers import full_search_audit
+        from experiments.reduced_search import clean_tier
+
+        filters = dict(full_search_audit._constants(task), tier=clean_tier(task), objective='predictive')
+        filters.update(source.identity)
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+            for record, evidence in _undefined_spearman.read(
+                    db, filters, inner_folds=len(source.scores[0].folds)):
+                key = (record['allocation_method'], int(record['budget']), record['importance_method'],
+                       record['internal_evaluator'], int(record['rep_count']) if record['rep_count'] else None)
+                items = unranked.setdefault(record['model'], set())
+                if evidence['phase'] != 'all' or key in items or record['model'] not in grid['models']:
+                    raise ValueError(f'{path}: conflicting undefined configuration {key}')
+                items.add(key)
     for model in grid['models']:
         actual = {(a, s.budget, i, ev, n)
                   for s in source.scores if s.model == model for i, a, ev, n in [s.values]}
         expected = set(_order(grid, reps, model))
+        if actual.intersection(unranked.get(model, ())):
+            raise ValueError(f'{path}: conflicting scores and undefined Spearman')
+        if {k[1] for k in unranked.get(model, ())} - {k[1] for k in actual}:
+            raise ValueError(f'{path}: missing a required score for {model} alongside undefined Spearman')
+        actual.update(unranked.get(model, ()))
         if actual != expected:
             raise ValueError(f'{path}: incomplete unpruned search for {model}. '
                              f'{len(expected - actual)} missing configurations, '

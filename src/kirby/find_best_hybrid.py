@@ -78,7 +78,7 @@ warnings.filterwarnings('ignore')
 # kirby._warn is stdlib-only and imports nothing from the package, so this is
 # safe at module scope and does not pull lightgbm in ahead of torch.
 from kirby._warn import KirbyWarning, warn_once  # noqa: E402
-from kirby import _ranking, _view_order  # noqa: E402
+from kirby import _ranking, _view_order, _undefined_spearman  # noqa: E402
 from kirby.noise_spec import TrainingNoise, label_rows  # noqa: E402
 # ⛔ kirby.registry is NOT imported at module scope. It runs verify_registry()
 # on import, which imports BUILTIN_METRICS from this file, so importing it here
@@ -6042,7 +6042,28 @@ def _reraise_if_environment(exc, where):
         ) from exc
 
 
-def _prediction_failure(model, X, labels, predictions):
+def _training_split_detail(model, train):
+    """Count thresholds meeting the leaf size on the actual training features, before binning."""
+    params = model.booster_.params
+    minimum = params.get('min_data_in_leaf', params.get('min_child_samples'))
+    if not isinstance(minimum, (int, np.integer)) or minimum < 1:
+        return None
+    train = np.asarray(train)
+    if train.ndim != 2 or not np.issubdtype(train.dtype, np.number) or not np.isfinite(train).all():
+        return None
+    n, width = train.shape
+    varying = np.count_nonzero(train.min(axis=0) < train.max(axis=0)) if n else 0
+    usable = 0
+    if n >= 2 * minimum:
+        # The middle values must differ. Equal feature values cannot be split across leaves.
+        low, high = minimum - 1, n - minimum
+        samples = np.partition(train, [low, high], axis=0)
+        usable = np.count_nonzero(samples[low] < samples[high])
+    return (f'{n} training samples, {varying} of {width} features vary, '
+            f'{usable} allow at least {minimum} samples on each side before binning')
+
+
+def _prediction_failure(model, X, labels, predictions, *, train=None):
     """Describe an undefined score without printing any labels or predictions."""
     def counts(values, name):
         values = np.asarray(values).ravel()
@@ -6055,6 +6076,10 @@ def _prediction_failure(model, X, labels, predictions):
         splits = model.booster_.feature_importance(importance_type='split')
         detail.append(f'{int(splits.sum())} LightGBM splits using '
                       f'{np.count_nonzero(splits)} of {len(splits)} features')
+        if train is not None and not np.any(splits):
+            thresholds = _training_split_detail(model, train)
+            if thresholds:
+                detail.append(thresholds)
     if isinstance(model, _SkGPR) and hasattr(model, 'kernel_'):
         detail.append(f'fitted kernel {model.kernel_}')
         # A very small difference can disappear when adding the training mean.
@@ -6062,7 +6087,59 @@ def _prediction_failure(model, X, labels, predictions):
         kernel = model.kernel_(X, model.X_train_)
         detail.append(f'{np.count_nonzero(kernel)} of {kernel.size} nonzero kernel values')
         detail.append(counts(kernel @ model.alpha_, 'predictions before restoring the training scale'))
+        if not np.any(kernel) and isinstance(model, WidthScaledGPR) and kernel.size:
+            from scipy.spatial.distance import cdist
+
+            # The fitted RBF uses exp(-distance**2 / (2 * length_scale**2)).
+            # Measure separation even when that expression has rounded to zero.
+            scale = float(model.kernel_.k1.length_scale)
+            nearest = min(cdist(X[i:i + 32], model.X_train_).min() for i in range(0, len(X), 32))
+            detail.append(f'closest training and validation samples {nearest:.6g} apart, '
+                          f'{nearest / scale:.6g} fitted length scales')
     return ', '.join(detail)
+
+
+def _papers_spearman(require_complete_search, metric_name, metric_fn, task_type, objective, input_kind):
+    """Limit the constant prediction rule to the Papers predictive Spearman searches."""
+    return (require_complete_search and bool(os.environ.get('KIRBY_PAPERS_RUN'))
+            and metric_name == 'spearman' and metric_fn is BUILTIN_METRICS['spearman'][0]
+            and task_type == 'regression' and objective == OBJECTIVE_PREDICTIVE
+            and input_kind == INPUT_KIND_VECTOR)
+
+
+def _constant_allocation(error, views, labels, groups, dataset, fold, evaluator, cache, memo):
+    """Confirm every selected view, without inferring the cause from missing scores."""
+    if not views or cache is None or memo is None or set(error.scores) != set(views):
+        return None
+    scores = cache.get((fold, evaluator, 'spearman'), {})
+    if any(k not in scores or not np.isnan(scores[k]) or not np.isnan(error.scores[k])
+           for k in views):
+        return None
+
+    # Earlier allocation files have no prediction evidence. Repeat each required
+    # internal fit at most once per search, on the same samples. A fresh failure
+    # has a memo entry of None and cannot qualify by retrying.
+    unknown = [k for k in views if (fold, evaluator, k) not in memo]
+    if unknown:
+        from kirby.hybrid import _evaluate_allocation, internal_holdout_split
+        defaults = cache.get((fold, evaluator), {})
+        it, iv = internal_holdout_split(len(labels), labels, groups, dataset_name=dataset)
+        for name in unknown:
+            if name not in defaults or not np.isfinite(defaults[name]):
+                return None
+            x = views[name]
+            x_train, x_val, _ = _scale_and_fill_fold(x[it].copy(), x[iv].copy())
+            score, predictions = _evaluate_allocation(
+                x_train, x_val, labels[it], labels[iv], internal_evaluator=evaluator,
+                return_predictions=True, is_clf=False, graded_out={}, groups_train=None)
+            if not np.isfinite(score) or max(score, 0.) != defaults[name]:
+                return None
+            memo[fold, evaluator, name] = _undefined_spearman.constant(labels[iv], predictions)
+
+    checked = [memo[fold, evaluator, k] for k in views]
+    if not checked[0] or any(item != checked[0] for item in checked):
+        return None
+    return dict(checked[0], allocation_views=sorted(views))
 
 
 def _evaluate_hybrid_config(
@@ -6144,6 +6221,7 @@ def _evaluate_hybrid_config(
     # grid_preprocessing_factory; None is every vector caller.
     prep_factory=None,
     require_complete_search: bool = False,
+    allocation_constants: Optional[Dict] = None,
 ) -> dict:
     """Evaluate a single hybrid configuration. Returns result dict.
 
@@ -6173,7 +6251,8 @@ def _evaluate_hybrid_config(
         fold_indices: If set, only evaluate these fold indices (0-based).
             None (default) evaluates all folds.
     """
-    from kirby.hybrid import create_hybrid, apply_feature_selection, apply_augmentation_selection
+    from kirby.hybrid import (ConstantAugmentation, NoAllocationScores, create_hybrid,
+                              apply_feature_selection, apply_augmentation_selection)
 
     start_time = time.time()
     _step_seconds = {'build hybrid': 0.0, 'tune model': 0.0,
@@ -6221,6 +6300,8 @@ def _evaluate_hybrid_config(
     fold_scores = []
     fold_n_features = []
     fold_metric_dicts = []   # full classic metric set per fold
+    constant_folds = {}
+    constant_message = None
     # (fold number, what it raised) for every fold this configuration lost.
     # A configuration that lost any fold is refused below.
     _failed_folds: List[Tuple[int, str]] = []
@@ -6614,6 +6695,22 @@ def _evaluate_hybrid_config(
                 if aug_val_features is not None:
                     X_val = np.concatenate([X_val, aug_val_features], axis=-1)
         except Exception as _fold_err:
+            if _papers_spearman(require_complete_search, metric_name, metric_fn,
+                                task_type, objective, input_kind):
+                stats, width = None, None
+                if isinstance(_fold_err, NoAllocationScores):
+                    stats = _constant_allocation(
+                        _fold_err, train_reps, y_train, fold_groups, dataset_name, fold_idx,
+                        internal_evaluator, alloc_cache, allocation_constants)
+                elif (isinstance(_fold_err, ConstantAugmentation)
+                      and _fold_err.method == augmentation_strategy):
+                    stats, width = _fold_err.stats, _fold_err.width
+                if stats:
+                    constant_folds[str(fold_idx)] = stats
+                    constant_message = constant_message or str(_fold_err)
+                    fold_scores.append(None)
+                    fold_n_features.append(width)
+                    continue
             if require_complete_search:
                 raise ValueError(
                     f'{dataset_name} inner fold {fold_idx} failed to build a hybrid '
@@ -6716,11 +6813,23 @@ def _evaluate_hybrid_config(
         with _period_rows(_periods, val_idx):
             score = metric_fn(y_val, y_pred)
         if require_complete_search and not _blend_with_model and not np.isfinite(score):
-            raise ValueError(
+            message = (
                 f'No finite score for {model_name}/{allocation_method}/{importance_method}/'
                 f'b={budget}/ev={internal_evaluator} | {dataset_name} inner fold {fold_idx} | '
                 f'representation count {rep_count or "all"} | {metric_name} | '
-                f'{_prediction_failure(m, X_val_s, y_val, y_pred)}')
+                f'{_prediction_failure(m, X_val_s, y_val, y_pred, train=X_train_s)}')
+            if not (np.isnan(score) and _papers_spearman(
+                    require_complete_search, metric_name, metric_fn, task_type, objective, input_kind)):
+                raise ValueError(message)
+            stats = _undefined_spearman.constant(y_val, y_pred)
+            if stats is None:
+                raise ValueError(message)
+            # Finish checking the requested folds. A later fit error must still stop the search.
+            constant_folds[str(fold_idx)] = stats
+            constant_message = constant_message or message
+            fold_scores.append(None)
+            fold_n_features.append(X_train.shape[-1])
+            continue
         fold_scores.append(score)
         fold_n_features.append(X_train.shape[-1])
         # Full classic metric set for this fold, plus the designated
@@ -6829,10 +6938,21 @@ def _evaluate_hybrid_config(
     # Forced views use their own features outside the budget. Papers compares
     # the original, capped and uncapped searches without any forced views.
     record_widths = bool(os.environ.get('KIRBY_PAPERS_RUN')) and not forced_augmentations
-    if record_widths and augmentation_strategy == 'capped' and max(fold_n_features) > budget:
+    if record_widths and augmentation_strategy == 'capped' and any(
+            n is not None and n > budget for n in fold_n_features):
         raise ValueError(f'Capped augmentation exceeded the budget of {budget} features')
 
     elapsed = time.time() - start_time
+    if constant_folds:
+        if len(fold_scores) != _n_folds_asked or any(
+                v is not None and not np.isfinite(v) for v in fold_scores):
+            raise ValueError('Incomplete inner folds alongside a constant prediction')
+        raise _undefined_spearman.ConstantPredictions(constant_message, dict(
+            phase='pruning' if fold_indices is not None else 'all',
+            inner_folds=len(fold_splits), constant=constant_folds, views=None,
+            fold_scores=[None if x is None else float(x) for x in fold_scores],
+            features_by_fold=[None if n is None else int(n) for n in fold_n_features],
+            time_seconds=elapsed))
     # Seconds per step, summed over the inner folds; printed to the log only,
     # never stored. "other" is the rest of the configuration's seconds.
     _other = elapsed - sum(_step_seconds.values())
@@ -7797,6 +7917,10 @@ def _db_row_to_result(row: Dict[str, Any]) -> dict:
     _fs = row.get('fold_scores')
     r['n_folds_scored'] = len(_fs) if _fs else None
     r['n_folds_asked'] = None
+    # A blank value means all views. Older records may only carry the
+    # requested count in the blueprint, which readers check separately.
+    if 'rep_count' in row:
+        r['rep_count'] = _as_int(row['rep_count'])
     # The engine attaches 'rep_subset' only for non-'all' rep sets.
     if row.get('rep_subset') not in ('all', '', None):
         r['rep_subset'] = row['rep_subset']
@@ -8308,6 +8432,10 @@ def _run_search(
 
     alloc_cache = {}  # (fold_idx, evaluator) -> {rep_name: score}  (R²/accuracy, backward compat)
                       # (fold_idx, evaluator, metric_name) -> {rep_name: comparable_score}
+    handle_constants = _papers_spearman(
+        require_complete_search, metric_name, metric_fn, task_type, objective, input_kind)
+    allocation_constants = {} if handle_constants else None
+    allocation_labels = {}
     _alloc_t0 = time.time()
     _alloc_seconds_by_evaluator = {}   # printed to the log only, never stored
     _n_alloc_cached = 0
@@ -8370,6 +8498,9 @@ def _run_search(
         _tr_idx, _va_idx = _internal_carve(fold_idx, train_idx)
         _train_labels = fold_train_labels[_tr_idx]
         _val_labels = fold_train_labels[_va_idx]
+        if handle_constants:
+            allocation_labels[fold_idx] = (len(_val_labels), len(np.unique(_val_labels)),
+                                           bool(np.isfinite(_val_labels).all()))
         # The period of each row the metrics below are scored on, which is
         # train_idx[_va_idx] of the whole dataset. None for every kind of input
         # but per-time-step, and then no context is opened at all.
@@ -8455,6 +8586,8 @@ def _run_search(
             for rep_name, X_full in fold_train_reps.items():
                 if rep_name in default_scores:
                     continue
+                if handle_constants:
+                    allocation_constants[fold_idx, ev, rep_name] = None
                 # `.copy()` on a 2-D matrix is what _impute_nan's in-place fill
                 # needs. On a lazy per-time-step view it is 13.5 GiB of
                 # gathered windows on FI-2010 and 3.4 GiB on the option panel,
@@ -8528,6 +8661,10 @@ def _run_search(
                                 # "RMSE of 0.5" and must stay negative so reps
                                 # can be ranked correctly.
                                 metric_scores[mn][rep_name] = -raw if mlib else raw
+                                if (handle_constants and mn == 'spearman' and np.isnan(raw)
+                                        and np.isfinite(default_score)):
+                                    allocation_constants[fold_idx, ev, rep_name] = (
+                                        _undefined_spearman.constant(_val_labels, _y_for_metric))
                             except Exception:
                                 if _papers_auc and mn == 'auc':
                                     raise
@@ -8550,6 +8687,8 @@ def _run_search(
                     # and it could not fire because a finite 0.0 is not a failure.
                     # NaN reaches the allocator as non-finite, which the sanitiser
                     # drops and the guard counts. Fixed 2026-09-10.
+                    if handle_constants:
+                        allocation_constants[fold_idx, ev, rep_name] = None
                     default_scores[rep_name] = float('nan')
                     for mn in _alloc_metrics:
                         metric_scores[mn][rep_name] = float('nan')
@@ -8783,6 +8922,7 @@ def _run_search(
         fold_reps=fold_reps, precomputed_folds=precomputed_folds,
         cv_splitter=cv_splitter, importance_cache=importance_cache,
         alloc_cache=alloc_cache, selection_dedup=selection_dedup,
+        allocation_constants=allocation_constants,
         greedy_tolerance=greedy_tolerance,
         augmentation_margin=augmentation_margin,
         augmentation_fraction=augmentation_fraction,
@@ -9055,9 +9195,80 @@ def _run_search(
     # representations never go through this cut, so keeping it makes the two
     # arms pay different taxes. Read by _shared.build_fold_reselection_input.
 
+    required_pairs = {(cfg[5], cfg[3]) for cfg in configs} if handle_constants else set()
+    undefined = {}
+
+    def _selected(cfg):
+        return _undefined_spearman.view_sets(_changed_views.get((cfg[1], cfg[7], cfg[8])))
+
+    def _check_allocation_record(cfg, evidence):
+        """Reject a resumed exclusion when the view selection or allocation has changed."""
+        ev, count = cfg[7:9]
+        for inner, stats in evidence['constant'].items():
+            if 'allocation_views' not in stats:
+                continue
+            i = int(inner)
+            scores = alloc_cache.get((i, ev, 'spearman'), {})
+            defaults = alloc_cache.get((i, ev), {})
+            names = dict.fromkeys(cfg[0])
+            if fold_reps:
+                names.update(dict.fromkeys(fold_reps.get(i, {})))
+            chosen = sorted(_view_order.ranked(names, scores)[:count])
+            recorded = {k: v for k, v in stats.items() if k != 'allocation_views'}
+            if (chosen != stats['allocation_views']
+                    or allocation_labels[i] != (stats['samples'], stats['distinct_labels'], True)
+                    or any(k not in scores or not np.isnan(scores[k])
+                           or k not in defaults or not np.isfinite(defaults[k])
+                           or allocation_constants.get((i, ev, k), recorded) != recorded
+                           for k in chosen)):
+                raise ValueError(f'Changed allocation for undefined Spearman at {_cfg_key(cfg)} '
+                                 f'on inner fold {i}')
+
+    def _remember_constant(cfg, exc):
+        # Keep diagnostics separate from scores, including on a restart.
+        key = _cfg_key(cfg)
+        evidence = dict(exc.evidence, views=_selected(cfg))
+        _check_allocation_record(cfg, evidence)
+        if _rc is not None:
+            from .result_cache import CONFIG_COLS
+            settings = dict(result_db_identity, **dict(zip(CONFIG_COLS, _rc_key_for(cfg))))
+            _undefined_spearman.save(_rc.conn, settings, evidence)
+        undefined[key] = evidence
+        details = ', '.join(
+            f"{i} ({stats['extra_features_tested']} augmentation features tested)"
+            if 'extra_features_tested' in stats else
+            f"{i} (cannot divide feature budget among {', '.join(stats['allocation_views'])})"
+            if 'allocation_views' in stats else i
+            for i, stats in evidence['constant'].items())
+        print(f"  Undefined Spearman | {dataset_name} | {evidence['phase']} | "
+              f"{key} | constant predictions on inner folds {details} | excluded from ranking",
+              flush=True)
+
+    if handle_constants and _rc is not None:
+        from .result_cache import cfg_key
+        try:
+            requested = {_rc_key_for(c): c for c in configs}
+            stored = {r['_cfg_key'] for r in _rc_rows}
+            for key, evidence in _undefined_spearman.read(
+                    _rc.conn, result_db_identity, inner_folds=len(_fold_splits_for_cache),
+                    vote_folds=len(_vote_fold_idx)):
+                k = cfg_key(key)
+                if k not in requested:
+                    continue
+                cfg = requested[k]
+                if (k in stored or _selected(cfg) != evidence['views']
+                        or (not _pruning_enabled and evidence['phase'] == 'pruning')):
+                    raise ValueError(f'Conflicting saved fit for undefined Spearman at {_cfg_key(cfg)}')
+                _check_allocation_record(cfg, evidence)
+                undefined[_cfg_key(cfg)] = evidence
+        except Exception:
+            _finish_store()
+            raise
+
+    early_undefined = {}
     if _pruning_enabled:
         _n_configs_before_pruning = total
-        _verify_pruning = (bool(_changed_views) or
+        _verify_pruning = (handle_constants or bool(_changed_views) or
                            (bool(os.environ.get('KIRBY_PAPERS_RUN'))
                             and os.environ.get('KIRBY_STANDARD_PRUNED') == '1'))
         # Use the same test for saving eliminated scores and choosing the surviving fits.
@@ -9239,6 +9450,18 @@ def _run_search(
                 _skip = _is_dropped(cfg)
                 if _verify_pruning:
                     _saved_vote = _votes_to_replay.pop(ck, None)
+                    prior = undefined.get(ck)
+                    if not _skip and prior and prior['phase'] == 'pruning':
+                        if _saved_vote is not None:
+                            _finish_store()
+                            raise ValueError(f'Both a pruning score and undefined Spearman for {ck}')
+                        early_undefined[ck] = prior
+                        _skip = True
+                    if not _skip and _saved_vote is None and prior:
+                        # A later fold may have been constant after a complete pruning score.
+                        values = prior['fold_scores'][:len(_vote_fold_idx)]
+                        if len(values) == len(_vote_fold_idx) and None not in values:
+                            _saved_vote = dict(score_mean=float(np.mean(values)), fold_scores=values)
                     if not _skip and _valid_pruning_score(_saved_vote, len(_vote_fold_idx)):
                         fold0_results.append((ck, _saved_vote))
                         _reused_votes += 1
@@ -9252,6 +9475,16 @@ def _run_search(
                     try:
                         result = _eval_cfg(cfg, fold_indices=_vote_fold_idx)
                         fold0_results.append((ck, result))
+                    except _undefined_spearman.ConstantPredictions as exc:
+                        if not handle_constants:
+                            _finish_store()
+                            raise
+                        try:
+                            _remember_constant(cfg, exc)
+                        except Exception:
+                            _finish_store()
+                            raise
+                        early_undefined[ck] = undefined[ck]
                     except Exception as _f0_err:
                         # Was `pass`. A config that raises on fold 0 contributes
                         # no score, so its allocation method loses a placement
@@ -9505,8 +9738,9 @@ def _run_search(
         # on any run where the allocation prune and the checkpoint tail-drop
         # happened to cut nothing, the whole axis half of the 2026-09-16/17
         # calibration was a no-op.
-        if pruned_strategies or dropped_pairs or pruned_by_axis:
-            configs = [cfg for cfg in configs if _survives_pruning(cfg)]
+        if pruned_strategies or dropped_pairs or pruned_by_axis or early_undefined:
+            configs = [cfg for cfg in configs
+                       if _cfg_key(cfg) not in early_undefined and _survives_pruning(cfg)]
             total = len(configs)
             if verbose:
                 print(f"  Remaining: {total} configs")
@@ -9536,7 +9770,11 @@ def _run_search(
                     # Save the requested keys before reading completed results.
                     # A stale score can hide a missing score in the count.
                     _rec['survivors_sha256'] = _pruned_keys_sha256(_cfg_key(c) for c in configs)
-                    _rec['early_scoring'] = _pruning_times(fold0_results, _model_db_names)
+                    _rec['early_scoring'] = _pruning_times(
+                        fold0_results + list(early_undefined.items()), _model_db_names)
+                    if early_undefined:
+                        _rec['undefined_spearman'] = len(early_undefined)
+                        _rec['undefined_sha256'] = _pruned_keys_sha256(early_undefined)
                 _p = Path(checkpoint_path).with_name(
                     Path(checkpoint_path).name.replace('.ckpt.pkl', '.pruning.json'))
                 _p.parent.mkdir(parents=True, exist_ok=True)
@@ -9623,7 +9861,7 @@ def _run_search(
         (_, rep_set_name, alloc, bgt, imp,
          model_name, _, eval_name, n_rep) = cfg
         ck = _cfg_key(cfg)
-        if ck in full_done_keys:
+        if ck in full_done_keys or ck in undefined:
             continue
         if _rc is not None and _rc_key_for(cfg) in _rc_done:
             continue
@@ -9692,6 +9930,15 @@ def _run_search(
                     f"dim={result['n_features']}"
                 )
 
+        except _undefined_spearman.ConstantPredictions as exc:
+            if not handle_constants:
+                _finish_store()
+                raise
+            try:
+                _remember_constant(cfg, exc)
+            except Exception:
+                _finish_store()
+                raise
         except Exception as e:
             if require_complete_search:
                 _finish_store()
@@ -9724,6 +9971,20 @@ def _run_search(
     # Final flush of any buffered rows + ALWAYS close the DB handle (a flush
     # failure must not leak the connection / -journal).
     _finish_store()
+
+    if undefined:
+        unranked = sum(_cfg_key(c) in undefined for c in configs)
+        print(f"  Undefined Spearman | {dataset_name} | {len(early_undefined)} configurations "
+              f"during pruning | {unranked} on all inner folds | {len(results)} ranked")
+        missing = required_pairs - {(r['model'], r['budget']) for r in results}
+        if missing:
+            message = f'No complete score for required model and budget {sorted(missing)}'
+            # A Reduced search can still test the other augmentation choices.
+            # Require evidence for every configuration of each missing result.
+            if not _pruning_enabled and all(
+                    _cfg_key(c) in undefined for c in configs if (c[5], c[3]) in missing):
+                raise _undefined_spearman.NoCompleteScore(message)
+            raise ValueError(message)
 
     if failure_sink is not None:
         failure_sink.extend(_config_failures)

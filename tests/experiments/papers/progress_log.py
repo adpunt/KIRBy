@@ -110,13 +110,17 @@ def _history(path, started, now):
 
 def _append(path, record):
     path.parent.mkdir(exist_ok=True)
-    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_APPEND | os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(path, flags, 0o600)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError(f'Expected a private progress log at {path}')
         data = (json.dumps(record, separators=(',', ':')) + '\n').encode()
+        # A previous writer may have stopped before the newline. Keep that fragment
+        # separate so the first complete observation after a restart remains readable.
+        if info.st_size and os.pread(fd, 1, info.st_size - 1) != b'\n':
+            data = b'\n' + data
         if os.write(fd, data) != len(data):
             raise OSError('Short write to the progress log')
     finally:
@@ -162,7 +166,18 @@ def recent_views(root, name, started, now):
 
 
 def step_counts(root, state, now):
-    """Save one small summary per explicit check, independent of job updates."""
+    """Compare completions when no queue count was requested."""
+    return record_counts(root, state, now, coverage=None)[0]
+
+
+def _valid_coverage(counts):
+    return (isinstance(counts, dict) and counts.keys() == {'waiting', 'active', 'ready', 'uncovered'}
+            and all(type(v) is int and v >= 0 for v in counts.values())
+            and 0 <= counts['ready'] - counts['uncovered'] <= counts['waiting'])
+
+
+def record_counts(root, state, now, *, coverage):
+    """Compare completed work and live queue counts with their own last observations."""
     _writable(root)
     folder = _directory(root)
     path = folder / 'checks.jsonl'
@@ -171,7 +186,12 @@ def step_counts(root, state, now):
         for step in row['stages']:
             counts[step['name']] = counts.get(step['name'], 0) + sum(
                 work['status'] == 'ok' for work in step['units'].values())
-    prior = None
+    record = dict(at=now, ok=counts)
+    if coverage is not None:
+        if not _valid_coverage(coverage):
+            raise ValueError('Inconsistent counts for waiting jobs and ready work')
+        record['queue'] = coverage
+    prior = previous_queue = None
     try:
         _, _, data = _tail(path)
     except FileNotFoundError:
@@ -184,12 +204,20 @@ def step_counts(root, state, now):
         if (isinstance(prev, dict) and type(prev.get('at')) is int and 0 < prev['at'] <= now
                 and isinstance(prev.get('ok'), dict)
                 and all(type(n) is int for n in prev['ok'].values())):
-            prior = prev
-            break
-    if not prior or prior['at'] != now:
-        _append(path, dict(at=now, ok=counts))
+            if prior is None:
+                prior = prev
+            if coverage is None:
+                break
+            # Older checks and reports that only examine scores have no queue counts.
+            if _valid_coverage(prev.get('queue')):
+                previous_queue = now - prev['at'], prev['queue']
+                break
+    if prior != record and (coverage is not None or not prior or prior['at'] != now):
+        _append(path, record)
+    change = None
     if prior:
-        return now - prior['at'], {k: v - prior['ok'].get(k, 0) for k, v in counts.items()}
+        change = now - prior['at'], {k: v - prior['ok'].get(k, 0) for k, v in counts.items()}
+    return change, previous_queue
 
 
 def _search_part(line):

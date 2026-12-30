@@ -159,7 +159,7 @@ def main(argv=None):
         method = os.environ.get(main_augmentation.VARIABLE, 'none')
         inputs = search_inputs.log(a.dataset, data, tr, va, fold=a.fold, n=n,
                                    seed=a.seed, suffix=suffix, method=method)
-        settings = search_inputs.begin(papers, inputs)
+        settings = search_inputs.begin(papers, inputs, outer_folds=folds)
         if method != 'none':
             main_augmentation.run(papers, settings, inputs, data, tr, t0)
             return

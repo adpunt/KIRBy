@@ -34,6 +34,8 @@ DECIDED 2026-10-06 (Adelaide delegated):
     (get_domain_metric: rmse on herg_ki, spearman on tresanco, ...), per fold,
     beside R-squared and MAE. The R-squared and MAE numbers are unchanged.
 """
+import hashlib
+from pathlib import Path
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -250,7 +252,10 @@ def _importance_to_weights(imp_scores, dtype=None):
     """
     w = np.sqrt(np.maximum(imp_scores, 0))
     w = w / (w.sum() + 1e-10)
-    return w if dtype is None else w.astype(dtype, copy=False)
+    # Integer fingerprints still need fractional weights after scaling.
+    if dtype is None or not np.issubdtype(dtype, np.floating):
+        return w
+    return w.astype(dtype, copy=False)
 
 
 def _shuffled_weights(weights, fold_i, shuffle_i):
@@ -263,7 +268,34 @@ def _shuffled_weights(weights, fold_i, shuffle_i):
     return rs.permutation(weights)
 
 
-def _compute_fold_importance(reps, labels, folds, methods, *, fold_views=None):
+def _importance_checkpoint(output_dir, task, data, config, inputs, *, force_rerun):
+    """Save each completed training calculation in the Papers run."""
+    from experiments._checkpoint import experiment_checkpoint, run_identity
+    from kirby import hybrid
+
+    experiment = 'c04_importance_as_metric'
+    identity = run_identity(
+        experiment, task, data, config, result_version=RESULT_IDENTITY,
+        inputs=inputs, task_type=data['task_type'],
+        importance_source=hashlib.sha256(Path(hybrid.__file__).read_bytes()).hexdigest())
+    return experiment_checkpoint(output_dir, experiment, task, identity, force_rerun=force_rerun)
+
+
+def _read_importance(checkpoint, key, width):
+    if not checkpoint.done(**key):
+        return None
+    try:
+        scores = checkpoint.get_verified(**key)['scores']
+        if (isinstance(scores, np.ndarray) and scores.shape == (width,)
+                and scores.dtype.kind in 'iuf' and np.isfinite(scores).all()):
+            return scores
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        pass
+    print(f"    Recomputing damaged C04 importance for {key['method']} on fold {key['fold']}")
+    return None
+
+
+def _compute_fold_importance(reps, labels, folds, methods, *, fold_views=None, checkpoint=None):
     """Importance scores once per (fold, method), concatenated across reps.
 
     The kNN, retrieval, cross-test and low-dim arms all rank or weight the same
@@ -280,17 +312,39 @@ def _compute_fold_importance(reps, labels, folds, methods, *, fold_views=None):
     cache = {}
     for fold_i, (train_idx, _val_idx) in enumerate(folds):
         current = reps if fold_views is None else fold_views[fold_i]
-        train_reps = {k: current[k][train_idx] for k in rep_order}
+        train_reps = None
         y_train = labels[train_idx]
+        if checkpoint is not None:
+            from experiments.papers import training_views
+            features = training_views.fold_details(current)
+            widths = {k: int(current[k].shape[1]) for k in rep_order}
         for method in methods:
+            if checkpoint is not None:
+                key = dict(fold=fold_i, method=method, views=rep_order, widths=widths, **features)
+                saved = _read_importance(checkpoint, key, sum(widths.values()))
+                if saved is not None:
+                    cache[(fold_i, method)] = saved
+                    print(f'    C04 {method} fold {fold_i} resumed', flush=True)
+                    continue
+            if train_reps is None:
+                train_reps = {k: current[k][train_idx] for k in rep_order}
             try:
                 imp_dict = compute_feature_importance(
                     train_reps, y_train, method=method)
             except Exception as e:
                 print(f"    importance {method} failed on fold {fold_i}: {e}")
                 continue
-            cache[(fold_i, method)] = np.concatenate(
-                [imp_dict[rep] for rep in sorted(imp_dict.keys())])
+            if set(imp_dict) != set(train_reps) or any(
+                    np.shape(imp_dict[k]) != (train_reps[k].shape[1],) for k in rep_order):
+                raise ValueError(f'Inconsistent C04 importance for {method} on fold {fold_i}')
+            scores = np.concatenate([imp_dict[k] for k in rep_order])
+            if checkpoint is not None:
+                if scores.dtype.kind not in 'iuf' or not np.isfinite(scores).all():
+                    raise ValueError(f'Invalid C04 importance for {method} on fold {fold_i}')
+                if not checkpoint.put_verified(dict(scores=scores), **key):
+                    raise OSError(f'Could not save C04 importance for {method} on fold {fold_i}')
+                print(f'    C04 {method} fold {fold_i} saved', flush=True)
+            cache[(fold_i, method)] = scores
     return cache
 
 
@@ -305,7 +359,8 @@ def _fold_importance(imp_by_fold, fold_i, method):
 
 def _evaluate_knn_and_sim(X_concat, labels, folds, imp_by_fold, method,
                           k_values=None, k_neighbors_sim=10, ds_metric_fn=None,
-                          task_type='regression', classes=None, fold_views=None):
+                          task_type='regression', classes=None, fold_views=None,
+                          unweighted_by_fold=None):
     """Per-fold importance + kNN / similarity evaluation.
 
     Returns (knn_results, sim_results) where knn_results is
@@ -386,12 +441,17 @@ def _evaluate_knn_and_sim(X_concat, labels, folds, imp_by_fold, method,
 
         # ---- Similarity retrieval evaluation ----
         nn_k = min(k_neighbors_sim, len(y_train) - 1)
-        # Unweighted
-        nn_uw = make_nearest_neighbors(n_neighbors=nn_k)
-        nn_uw.fit(X_train_s)
-        dists_uw, idx_uw = nn_uw.kneighbors(X_val_s)
-        preds_uw = _neighbour_predict(y_train, idx_uw, dists_uw, task_type,
-                                      classes, ds_metric_fn)
+        # Only the weighted predictions depend on the importance method.
+        if unweighted_by_fold is not None and fold_i in unweighted_by_fold:
+            preds_uw = unweighted_by_fold[fold_i]
+        else:
+            nn_uw = make_nearest_neighbors(n_neighbors=nn_k)
+            nn_uw.fit(X_train_s)
+            dists_uw, idx_uw = nn_uw.kneighbors(X_val_s)
+            preds_uw = _neighbour_predict(y_train, idx_uw, dists_uw, task_type,
+                                          classes, ds_metric_fn)
+            if unweighted_by_fold is not None:
+                unweighted_by_fold[fold_i] = preds_uw
         sim_uw_preds.extend(preds_uw)
         # Weighted
         X_train_w = X_train_s * weights
@@ -832,6 +892,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # split at n_splits=1).
     folds = nested_cv_outer_folds(
         reps, labels, groups, n_folds, int(config.get('seed', 42)), task_type)
+    if paper2:
+        results['direct_inputs'] = training_views.experiment_inputs(dataset_name, 'c04', reps, folds, data)
     fold_views = None
     if varies:
         fold_views = [training_views.for_fold(reps, tr) for tr, _ in folds]
@@ -844,11 +906,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         results['fold_spread'] = 'one fold, no spread'
     print(f"\n  Computing importance once per (fold, method): "
           f"{len(folds)} folds x {len(importance_methods)} methods...")
+    checkpoint = None
+    if paper2 and os.environ.get('KIRBY_PAPERS_RUN'):
+        checkpoint = _importance_checkpoint(
+            output_dir, dataset_name, data, config, results['direct_inputs'],
+            force_rerun=kwargs.get('force_rerun'))
     imp_by_fold = _compute_fold_importance(
-        reps, labels, folds, importance_methods, fold_views=fold_views)
+        reps, labels, folds, importance_methods, fold_views=fold_views, checkpoint=checkpoint)
 
     # Evaluate each method with per-fold importance computation
     print("\n  Evaluating methods (per-fold importance)...")
+    unweighted_by_fold = {} if paper2 else None
     for method in importance_methods:
         print(f"  {method}...", end=' ', flush=True)
         start = time.time()
@@ -856,7 +924,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             knn_result, sim_result = _evaluate_knn_and_sim(
                 X_concat, labels, folds, imp_by_fold, method,
                 ds_metric_fn=_ds_fn, k_values=[] if paper2 else None,
-                fold_views=fold_views, **_task_kw)
+                fold_views=fold_views, unweighted_by_fold=unweighted_by_fold, **_task_kw)
 
             k10 = knn_result.get(10, knn_result.get(5, {}))
             results['methods'][method] = {
