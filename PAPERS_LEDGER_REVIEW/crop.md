@@ -39,6 +39,12 @@ For the interactive check, the [review archive](file:///Volumes/seagate/papers_l
 
 ### First 10,800-second key on ARC
 
+In a free ARC interactive CPU session, run once.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show f536d870:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- f536d870
+```
+
 The [private ARC command](crop_arc/run.sh) uses `code.tgz` from job 14433605 and a new directory. It reads [the proposed requests](crop_arc/requests.json), recreates the closed list with the [ledger reader](../tests/experiments/papers/sweep_intake.py) and checks six files against the Mac. The [worker check](crop_arc/check.py) compares the inventory, keys, settings, CPU requirement, five splits and ordered sample IDs. Only the original raw QUANT example with 200 trees on fold 0 can start. Its separate diagnostic key is `fit__d9513198d2077b913a7ee96a5e6e179b8a395a0d89daab32cc245ff56ed8ffcb`. The private worker stops after 240 seconds. The fit setting stays at 10,800 seconds. A second paste after success prints the earlier report.
 
 The [Mac check of this command’s Python code](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/cropArchive300.log) gave the same 1,046 correct in 31.85 seconds. The job and 16 GiB allocation were simulated. Changing either or any of the six input files failed verification. The ARC review needs the new `report.log`, `worker.log`, and `review.json`. Preserve all short results and the CPU checks on their own versions. No initial fit can enter the live run from this command.

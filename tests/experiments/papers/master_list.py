@@ -879,7 +879,7 @@ def _arc_command():
     heading = 'Run without the chat'
     expected = ('cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
                 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-                'git --no-pager show 6043e0ea8c47:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+                'git --no-pager show 3f753af5d3c6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     if page.count('\n## ' + heading + '\n') != 1:
         raise ValueError('Check the December ARC instructions')
     lines = _section_text(page, heading).split('```bash\n')

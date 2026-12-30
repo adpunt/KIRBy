@@ -1,15 +1,15 @@
 # Papers 2 and 3 · master list
 
 ARC on 29 December at 15:56 UTC. Individual fold records. Later queue report below.
-Queue                         30 December · 13 active. 135 waiting cover all 103 ready calculations. 32 spare by count. No job needs attention.
+Queue                         30 December · 13 active. 135 waiting cover all 103 ready calculations. 32 spare by count. 5 jobs with warnings.
 Saved plan                    142 of 3,876 recorded complete. 3,587 closed, 16 failed, 15 waiting for views.
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
 Failed searches               16 matched the antibody checks. No retry released.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
-First paper experiments       C04 passed privately on hERG Ki. Verify the updated worker and distance before opening C04 alone.
+First paper experiments       C04 passed privately on hERG Ki. Check C01 on CDR L3 for the 13 tasks without a DNN.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
-Initial sweeps                Crop first. 660 proposed fits checked on the Mac, none released. Other per-series checks are under review. Per-time-step defaults pending.
+Initial sweeps                Crop first. Five short ARC checks passed. The first ordinary fit needs verification. None released. Other per-series checks are under review. Per-time-step defaults pending.
 Next on ARC                   Check the live plan and add the approved Pruned searches. Keep active workers on their current code.
 
 **You only need [the main ledger chat](codex://threads/01a27ea6-ed61-7941-8e52-e7602e6f134d) and [the ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed).** The main chat owns this list, checks how the work fits together and raises one scientific choice at a time. ARC progress covers the running jobs and saved results. The other [reviews](PAPERS_LEDGER_REVIEW/chats.md) are available as evidence. No need to reopen them or relay messages. Reports are dated. The list does not update itself.
@@ -27,10 +27,10 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 6043e0ea8c47:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 3f753af5d3c6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
-**[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. The private checks have finished.
+**[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. Use a free session for the private C01 check.
 
 **29 December · [5,000 features](PAPERS_LEDGER_REVIEW/budgets.md).** A request above 2,000 won on 13 of 61 October folds across models. The two fixed budgets beat the best smaller option on eight folds. All larger budgets together won five more on LogD and hERG blocking. Choose C33 per dataset before the searches. The proposed worker compares C33 with Pruned on the same training fold before prediction. The live ARC worker is unchanged. [Preview the 39 tasks](PAPERS_ARC_NEXT.md#preview-c33-before-prediction) with `--next c33`. No exact 5,000 request was measured.
 
@@ -38,7 +38,7 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 
 **The [saved results check](PAPERS_ARC_NEXT.md#check-added-features-on-herg-ki) passed.** Both [hERG Ki fits](PAPERS_LEDGER_REVIEW/searches.md#added-features-on-herg-ki) matched the original fold. Capped kept the ten original features. Uncapped added ten. [MoleculeACE](PAPERS_LEDGER_REVIEW/paper3.md#resuming-the-independent-moleculeace-comparison) passed on all 30 targets. The five training folds gave Matthews correlations from 0.934817 to 0.940739 against the supplied flags. These were private checks.
 
-**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [updated worker](https://github.com/adpunt/KIRBy/commit/6d4614bd7c1a8be4fe2c902a37757a73da754806) passed 1,516 Mac tests. The ARC reader passed 20 more. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
+**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/736ad34ed6dfee354c1a64ed0609b63c8cfd4488) supports a separate C01 check. The updated ARC reader passed 34 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
 
 **[All 16 antibody failures have an explanation](PAPERS_LEDGER_REVIEW/antibodies.md#checking-ang2-separately).** The check found constant predictions and alternatives with finite Spearman scores on Ang2 fold 4 and on all 15 earlier folds. No retry is open. After installation, match each report to its latest attempt before release. Verify all 16 searches after the retries.
 
@@ -48,7 +48,7 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 
 **[MoleculeACE on the Mac](PAPERS_LEDGER_REVIEW/paper3.md#which-molecules-were-in-each-training-fold).** The report can now use the exact training molecules saved with each score. An interrupted test kept 57 completed folds and finished the remaining 93. The earlier ARC example stays separate. This change and the S01 restart change are outside the two earlier worker proposals.
 
-**[First experiments](PAPERS_ARC_NEXT.md#run-without-the-chat)** · The C04 check compares the saved distance for each method with the installed worker. The review leaves all experiments closed until explicitly selected. C01 waits for the training choice. Keep S01 and MoleculeACE private while Paper 3 is on hold.
+**[First experiments](PAPERS_ARC_NEXT.md#run-without-the-chat)** · The C04 check compares the saved distance for each method with the installed worker. The review leaves all experiments closed until explicitly selected. [C01 can be checked separately](PAPERS_LEDGER_REVIEW/paper2.md#which-c01-tasks-can-start-before-the-dnn-choice) on tasks without a DNN. Keep S01 and MoleculeACE private while Paper 3 is on hold.
 
 [Two simultaneous sessions](PAPERS_LEDGER_REVIEW/results.md#what-did-two-sessions-finish) took different work on a test copy. The [interactive production command](tests/slurm_scripts/runbook/PAPERS.md#one-open-distance-calculation-per-interactive-session) needs the updated worker.
 
@@ -75,6 +75,10 @@ Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9
 ### Are enough jobs waiting?
 
 **30 December · latest pasted queue report.** The 103 ready calculations included 86 Pruned searches, 14 pretraining comparisons and three view builds. They covered 63 first attempts and 40 confirmed timeouts. Of 53 marked running, 13 were active and the other 40 were the same timeout retries. The 135 waiting jobs comprised 134 medium and one long. Slurm gave no start estimates. There were no matching times for 86 ready calculations.
+
+**One hour later.** No new completion or change in queue counts. ARC reported a risk of running out of time for `14433610`, `14433609`, `14433607` and `14433611`. The first and last were also slow, along with `14428433`. The report showed no new failure. The [terminal reader](PAPERS_ARC_NEXT.md#run-without-the-chat) now prints current progress for affected jobs.
+
+**Pruned preview.** The preview found all 310 additions on 31 tasks. No change to the saved plan was confirmed. Recheck coverage after adding the searches.
 
 The saved plan counted 142 complete and 3,734 outstanding. Of the outstanding calculations, 13 were active, 103 ready, 3,587 closed, 16 failed and 15 waiting for views. The 142 include three completions beyond the last separate report. The queue summary gave no names or scores for the three. The dated fold list retains the 62 verified results. The private examples remain separate.
 
@@ -135,7 +139,7 @@ The 16 accepted jobs were general jobs. There is no guarantee which calculation 
 
 **[Before reusing C01, C04 or S01](PAPERS_LEDGER_REVIEW/paper2.md#can-a-restart-detect-changed-views).** The Mac now checks whether feature values or fold assignments changed even when the number of features stayed the same. The [hERG Ki check](PAPERS_LEDGER_REVIEW/paper3.md#which-s01-results-can-a-retry-keep) matched all ten views and five folds across the two papers and the main search. The [ledger check](PAPERS_LEDGER_REVIEW/results.md#checking-saved-results-when-a-pruned-fold-finishes-later) caught all 26 changed copies of S01, including changes to labels and groups. Check the first production files on ARC.
 
-**C04 and S01 can start separately.** Keep C01 closed pending the training decision. The [Mac command](PAPERS_LEDGER_REVIEW/results.md#what-can-the-command-open) checks the experiments you name before changing either paper. The earlier script on ARC could open all three before a check failed. Avoid its `--apply` option.
+**C04 and S01 can start separately.** The DNN training choice affects 26 C01 tasks. Paper 3 remains on hold. The [Mac command](PAPERS_LEDGER_REVIEW/results.md#what-can-the-command-open) checks the experiments you name before changing either paper. The earlier script on ARC could open all three before a check failed. Avoid its `--apply` option.
 
 The [proposed worker and the Mac code](PAPERS_LEDGER_REVIEW/results.md#can-the-independent-experiments-start-before-the-new-pruned-searches) both ran these two experiments on 64 artificial samples with all five searches pending. Each read the other’s files. Only the timestamps differed. Both private checks passed on ARC. The proposed worker read the two private ARC results and checked their inputs against all five Pruned folds. The [six local checks](PAPERS_LEDGER_REVIEW/results.md#can-c04-and-s01-proceed-while-the-main-searches-are-changing) gave the same final list whether we opened these two experiments first, added the Pruned searches first or extended the list first. In the local example 23 C04 and 26 S01 calculations had their inputs. The 35 possible C01 calculations still need the training decision. The examples with C04 and S01 used the worker’s assignment checks for every proposed calculation. The four FLAb builds held 40 of the 310 additional searches. No MoleculeACE files were assumed available. The [check](PAPERS_LEDGER_REVIEW/results.md#comparing-the-saved-plan) used artificial results and file checks. It cannot tell us the actual number of jobs to submit.
 
@@ -510,11 +514,11 @@ The [17 December instruction](codex://threads/01a28030-3c9c-7dc3-a550-5303d17cd2
 
 **29 December · S only.** Adelaide wrote “only run the S ones as I'm waiting on T default models”. Only reviewed per-series tasks can proceed to an initial non-hybrid sweep. Per-time-step tasks wait for the default models even when the input is converted to a table. Existing vector searches continue. Check [5,000 features at Step 5](PAPER2_DATASETS/step5.md#would-testing-5000-features-help). Individual holds and checks still apply.
 
-**[Crop per-series fits](PAPERS_LEDGER_REVIEW/crop.md#closed-ledger-for-the-training-only-check).** The Mac checked all 660 proposed Full sequence fits against a closed ledger. All 7,200 training samples appeared in validation once. The ordinary fits have a three-hour limit each. They need the corresponding interactive checks before release. Report the 330 additions still waiting for starting fits separately.
+**[Crop per-series fits](PAPERS_LEDGER_REVIEW/crop.md#closed-ledger-for-the-training-only-check).** The Mac checked all 660 proposed Full sequence fits against a closed ledger. All 7,200 training samples appeared in validation once. Five short ARC checks passed with no identical sequence shared across the split. [Check the first 200-tree fit on ARC](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) with the three-hour limit before release. Report the 330 additions still waiting for starting fits separately.
 
 **[Interactive checks](PAPER2_DATASETS/interactive.md) before Step 4.** Only the interactive chat sends a task to the ledger after reviewing ARC results and any required HTC results for the exact work proposed. [DroneRF](PAPERS_LEDGER_REVIEW/inputs.md#dronerf-on-arc) reached Step 4 review on 29 December. The 14 CPU fits and two checks on saved results used diagnostic inputs and temporary registration. Only detection had both standalone and combined views tested. [RML22 and the six nucleotide tasks](PAPERS_LEDGER_REVIEW/inputs.md#rml22-and-promoter-tata-on-arc) added three and twelve diagnostic CPU fits respectively. The [Crop, RoBo6 and BEANS bats handoffs](PAPERS_LEDGER_REVIEW/inputs.md#crop-robo6-and-beans-bats-on-arc) also reached Step 4 review. Start with the Crop sequences. No new sweep has opened.
 
-**29 December · [Step 3 records](PAPERS_LEDGER_REVIEW/results.md#intake-by-dataset).** [LSST](PAPERS_LEDGER_REVIEW/lsst.md), [UCR Crop](PAPERS_LEDGER_REVIEW/crop.md), [RoBo6](PAPER2_DATASETS/robo6_step3.md) and [BEANS bats](PAPER2_DATASETS/beans_handoff.md) have isolated CPU checks. On ARC, keep the Crop vector result diagnostic because 1,227 of 4,800 held-out samples repeated. RoBo6 still needs the matching 21-feature starting fit. BEANS bats used temporary registration. All four await clearance for Step 4. [FI-2010](PAPER2_DATASETS/fi2010_step3.md) has ten T tasks, all held. Existing tasks continue while new inputs wait.
+**29 December · [Step 3 records](PAPERS_LEDGER_REVIEW/results.md#intake-by-dataset).** [LSST](PAPERS_LEDGER_REVIEW/lsst.md), [UCR Crop](PAPERS_LEDGER_REVIEW/crop.md), [RoBo6](PAPER2_DATASETS/robo6_step3.md) and [BEANS bats](PAPER2_DATASETS/beans_handoff.md) have isolated CPU checks. The earlier Crop vector split repeated 1,227 of 4,800 held-out samples. Keep that result diagnostic. RoBo6 still needs the matching 21-feature starting fit. BEANS bats used temporary registration. All four still await release. [FI-2010](PAPER2_DATASETS/fi2010_step3.md) has ten T tasks, all held. Existing tasks continue while new inputs wait.
 
 **[Initial sweep](PAPER2_DATASETS/before_the_sweep.md#initial-sweep).** Test each standalone view with all compatible Full defaults. List every compatible comparison with additional research models. Propose all feasible pairs. Validation selects the starting view for an addition. A low score does not exclude a view from the sweep. Preserve earlier fits. Adelaide reviews the results and chooses the views and two downstream models to retain, or drops the task.
 

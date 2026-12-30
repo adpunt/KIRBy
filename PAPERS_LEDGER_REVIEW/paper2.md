@@ -6,6 +6,19 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 [Outline](../PAPER_2_OUTLINE.md) · [ARC progress](../PAPERS_TONIGHT.md#arc-progress) · [Decisions still open](../PAPERS_LEDGER_QUESTIONS.md#additional-paper-2-requirements) · Local figure and table register (`tests/analysis/paper2_figure_and_table_register.md`)
 
+## Which C01 tasks can start before the DNN choice?
+
+**30 December · 13 of 39 tasks.** C01 fits each selected downstream model to each view separately. [The worker](../tests/experiments/papers/early_experiments.py) checks the full list of models for each task. The other 26 tasks include a DNN and wait for the early stopping choice.
+
+The [Mac check](../tests/test_papers_c01_tasks.py) used the last 36 completed builds. Twelve tasks could start with their inputs. FLAb Koenig binding still needed its views. The [ARC review](../PAPERS_ARC_NEXT.md#run-without-the-chat) checks the current count before opening work.
+
+- hERG blocking, FLAb Adams binding and FLAb Koenig binding
+- AbAgym Ang2, Ginkgo AC-SINS and AbCoV KD
+- CDR flexibility H3 and L3, therapeutic humanness, `tz_her2_binary` and `tz_her2_multiclass`
+- Buchwald–Hartwig and Doyle plates
+
+The private CDR L3 check fits LightGBM and XGBoost on five folds and verifies the inputs against original Pruned. The check can run alongside earlier workers. Wait for the updated production worker before opening C01. A successful check leaves all production calculations unchanged. C04 has a separate check. Paper 3 stays closed.
+
 ## What has ARC verified?
 
 **29 December.** The [private ARC check](../PAPERS_ARC_NEXT.md) read the December plan from `1e8bd145`. The open steps were building views, original Pruned searches and pretraining comparisons. No Paper 2 experiment was open. The [local list](../PAPER_2_ANALYSIS_HANDOFF.md) includes 195 possible meta-learner fits. No tasks had been selected for the meta-learner at the previous check.
