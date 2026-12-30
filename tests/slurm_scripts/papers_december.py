@@ -23,7 +23,8 @@ OLD = '1e8bd14559717c4e88b7d63679e9d6ff23ed1131'
 PREVIOUS = '6d4614bd7c1a8be4fe2c902a37757a73da754806'
 BEFORE_GROUPS = '736ad34ed6dfee354c1a64ed0609b63c8cfd4488'
 BEFORE_SERIAL_CHECK = 'f7c4936af48dba04d57957b40d79a90c07357daa'
-WORKER = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
+BEFORE_MEMORY_CHECK = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
+WORKER = 'c9547b2583a91ce9dcc743997d6ec72b9fd46394'
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -48,7 +49,7 @@ def revision():
     if git('branch', '--show-current') != 'similarity-metrics-study':
         raise ValueError('Check the production branch.')
     head = git('rev-parse', 'HEAD')
-    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, BEFORE_SERIAL_CHECK, WORKER):
+    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, BEFORE_SERIAL_CHECK, BEFORE_MEMORY_CHECK, WORKER):
         raise ValueError(f'Check the new ARC revision {head[:12]} before using the December commands.')
     return head
 
@@ -277,6 +278,17 @@ def ginkgo_command(names, *, resume):
                           '--resume-task' if resume else '--pause-task', *names, '--apply']))
 
 
+def group_queue(head):
+    status = run([x for x in queue_args(head, status=True) if x != '--track'],
+                 capture=True, silent=True, read_error=True)
+    for line in status.splitlines():
+        if line.startswith(('Remaining | ', 'Now | 64G |', 'Progress | ')):
+            print(line)
+        elif line.startswith(('SLOW | ', 'WALL RISK | ')):
+            print(' | '.join(line.split(' | ')[:2]))
+    return status
+
+
 def group_check(head, token=None):
     """A private copy can verify predictions while the earlier worker is busy."""
     interactive()
@@ -286,10 +298,20 @@ def group_check(head, token=None):
     args = [*PY, str(PAPERS / 'augmentation_groups.py'), '--run', str(RUN)]
     if token:
         args += ['--apply', token]
-    output = run(args, capture=True, silent=True, folder=folder, read_error=True)
+    try:
+        output = run(args, capture=True, silent=True, folder=folder, read_error=True)
+    except subprocess.CalledProcessError:
+        if not token:
+            group_queue(head)
+        raise
     previews = re.findall(r'^Preview only \| (\d+) group retries \| --apply ([0-9a-f]{20})$', output, re.M)
     summary = any(line.startswith('Failed | ') for line in output.splitlines())
+    other = set()
     for line in output.splitlines():
+        if line.startswith('Failed | '):
+            task = line.split(' | ')[1]
+            if not line.endswith(' | other augmentation failures 0'):
+                other.add(task)
         if (line.startswith(('Group split failures matched |', 'ARC interactive job ',
                              'Failed | ', 'Approved one retry'))
                 or (not summary and 'out-of-fold predictions verified' in line)):
@@ -298,11 +320,7 @@ def group_check(head, token=None):
         raise ValueError('The split check did not finish. Review the output before retrying.')
     if head != WORKER:
         print(f'Private check only. ARC still uses {head[:8]}. No changes to the ledger or jobs.')
-        status = run([x for x in queue_args(head, status=True) if x != '--track'],
-                     capture=True, silent=True, read_error=True)
-        for line in status.splitlines():
-            if line.startswith(('Remaining | ', 'Now | 64G |', 'Progress | ', 'SLOW | ', 'WALL RISK | ')):
-                print(line)
+        status = group_queue(head)
         if idle(status):
             print('To verify and install the corrected worker and check the failures again')
             print(command('install') + ' && ' + command('groups'))
@@ -324,6 +342,11 @@ def group_check(head, token=None):
     if 'No extra attempts needed' not in output and 'Approved one retry' not in output:
         raise ValueError('Check the failed searches again before lifting any pause.')
     names = ginkgo_tasks(paused=True)
+    if other.intersection(names):
+        print('Check other augmentation failures before resuming | ' + ', '.join(sorted(other.intersection(names))))
+        names = [name for name in names if name not in other]
+        if not names:
+            return
     if names:
         run([*PY, str(SCRIPTS / 'papers_install.py'), '--verify', WORKER, str(RUN)], capture=True)
         print('To resume the paused Ginkgo searches with the corrected worker')

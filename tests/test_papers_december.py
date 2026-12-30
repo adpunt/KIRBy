@@ -486,7 +486,7 @@ PREVIEW = GROUP_CHECK + 'Preview only | 1 group retries | --apply ' + GROUP_TOKE
 
 
 @pytest.mark.parametrize('head, active', [(arc.OLD, 7), (arc.PREVIOUS, 0), (arc.BEFORE_GROUPS, 1),
-                                         (arc.BEFORE_SERIAL_CHECK, 1)])
+                                         (arc.BEFORE_SERIAL_CHECK, 1), (arc.BEFORE_MEMORY_CHECK, 2)])
 def test_rehearse_groups_without_touching_active_worker(shell, monkeypatch, capsys, head, active):
     session(monkeypatch)
     monkeypatch.setattr(arc, 'revision', lambda: head)
@@ -538,7 +538,9 @@ def test_many_failures_show_counts_without_listing_sessions(shell, monkeypatch, 
             return ('Remaining | 13 confirmed active | 370 ready | 30 cannot start now\n'
                     'Now | 64G | 370 calculations | 380 waiting ARC jobs | 370 matched | '
                     '0 uncovered | 300 without measured times\n'
-                    'Progress | 13 active | 0 needing attention\n')
+                    'Progress | 13 active | 5 needing attention\n'
+                    'SLOW | 3 affected | arc:1234, arc:1235, arc:1241\n'
+                    'WALL RISK | 4 affected | arc:1234, arc:1235, arc:1236, arc:1237\n')
         return summary + '\n' + '92 out-of-fold predictions verified\n' * 2 + (
             'Group split failures matched | 2 | automatic retries 2 | need a reviewed retry 0\n')
 
@@ -547,7 +549,55 @@ def test_many_failures_show_counts_without_listing_sessions(shell, monkeypatch, 
     out = capsys.readouterr().out
     assert len(shell) == 2 and out.count(summary) == 1 and '92 out-of-fold' not in out
     assert '380 waiting ARC jobs' in out and '13 active' in out
+    assert 'SLOW | 3 affected' in out and 'WALL RISK | 4 affected' in out and 'arc:1234' not in out
     assert all(word not in out for word in ('--apply', '--pause-task', '--resume-task', 'install'))
+
+
+def test_show_queue_totals_even_when_the_private_check_stops(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'private_copy', lambda: arc.RUN.parent / 'private')
+
+    def read(args, **kw):
+        assert not set(args).intersection({'--apply', '--track'})
+        shell.append(args)
+        if '--status' in args:
+            return 'Now | 64G | 370 calculations | 380 waiting ARC jobs\n'
+        raise subprocess.CalledProcessError(2, args)
+
+    monkeypatch.setattr(arc, 'run', read)
+    with pytest.raises(subprocess.CalledProcessError):
+        arc.main(['groups'])
+    assert len(shell) == 2
+    out = capsys.readouterr().out
+    assert '380 waiting ARC jobs' in out
+    assert '--resume-task' not in out and 'install' not in out
+
+
+@pytest.mark.parametrize('other_ok', [True, False])
+def test_never_suggest_resuming_unexplained_failures(shell, monkeypatch, capsys, other_ok):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    names = ['ginkgo_hic', 'ginkgo_acsins'] if other_ok else ['ginkgo_hic']
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps({'paused_search_tasks': names}))
+
+    def read(args, **kw):
+        shell.append(args)
+        if '--verify' in args:
+            return 'Checked worker\n'
+        return ('Failed | ginkgo_hic | original 5 | capped 2 | uncapped 0 | split verified 1 | '
+                'already reviewed 0 | other augmentation failures 1\n'
+                'Failed | ginkgo_acsins | original 5 | capped 1 | uncapped 0 | split verified 1 | '
+                'already reviewed 0 | other augmentation failures 0\n'
+                'Group split failures matched | 2 | automatic retries 2 | need a reviewed retry 0\n'
+                'No extra attempts needed for the matched failures. No changes.\n')
+
+    monkeypatch.setattr(arc, 'run', read)
+    arc.main(['groups'])
+    out = capsys.readouterr().out
+    assert 'Check other augmentation failures before resuming | ginkgo_hic' in out
+    commands = [line for line in out.splitlines() if '--resume-task' in line]
+    assert commands == ([arc.ginkgo_command(['ginkgo_acsins'], resume=True)] if other_ok else [])
+    assert not any('--apply' in args for args in shell)
 
 
 def test_group_check_refuses_login_or_wrong_id(shell, monkeypatch):
