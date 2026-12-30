@@ -18,7 +18,8 @@ proof="$base/papers/crop_024a03b6_e000c114"
 mkdir -p "$proof"
 exec 9>"$proof/check.lock"
 flock -n 9 || { echo "The Crop check is already running. See $proof"; exit 1; }
-if [[ -s "$proof/passed" ]]; then
+if [[ -s "$proof/passed" && -s "$proof/recovery" ]]; then
+    cat "$proof/recovery"
     cat "$proof/passed"
     echo "Previous check. No fit started."
     exit 0
@@ -52,6 +53,21 @@ export TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/xdg" MPLCONFIGDIR="$work/mpl" NU
 export KIRBY_CACHE_DIR="$work/cache" HF_HOME="$work/hf" TORCH_HOME="$work/torch"
 source code/memory.sh > memory.log || { cat memory.log; exit 1; }
 cat memory.log
+# The earlier two-tree comparison stays separate from the 200-tree check.
+prior="$base/cropCheck.SjSMfekc/retry.bzcOHFF6/results/test_archive_train_workers0/archive_train_recovery"
+if python3 -BuP check.py --recovery "$prior" > recovery.log 2>&1 && grep '^Crop recovery | ' recovery.log > recovery.txt; then
+    echo "Recovery report $work/recovery.log" >> recovery.txt
+    mv recovery.txt "$proof/recovery"
+    cat "$proof/recovery"
+else
+    echo "Earlier recovery result unverified. See $work/recovery.log"
+    tail -5 recovery.log
+fi
+if [[ -s "$proof/passed" ]]; then
+    cat "$proof/passed"
+    echo "Previous check. No fit started."
+    exit 0
+fi
 python3 -BuP check.py > report.log 2>&1 || {
     tail -20 report.log
     if [[ -f worker.log ]]; then tail -10 worker.log; fi
