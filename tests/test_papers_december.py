@@ -475,3 +475,102 @@ def test_status_never_submits_even_as_the_preview_changes(shell, monkeypatch, ca
     out = capsys.readouterr().out
     assert '248 of 383' in out and 'No jobs submitted' in out and arc.command('queue') in out
     assert '--preview-id' not in out and 'install' not in out and len(shell) == 2
+
+
+GROUP_CHECK = ('ARC interactive job 14435442 | 3600 seconds left | CPU only\n'
+               'ginkgo_acsins | search_f0__capped | inner fold 0 | aac | groups 48 and 44 | '
+               '92 out-of-fold predictions verified\n'
+               'Group split failures matched | 1 | automatic retries 0 | need a reviewed retry 1\n')
+GROUP_TOKEN = '0123456789abcdef1234'
+PREVIEW = GROUP_CHECK + 'Preview only | 1 group retries | --apply ' + GROUP_TOKEN + '\n'
+
+
+@pytest.mark.parametrize('head, active', [(arc.OLD, 7), (arc.PREVIOUS, 0), (arc.BEFORE_GROUPS, 1)])
+def test_rehearse_groups_without_touching_active_worker(shell, monkeypatch, capsys, head, active):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: head)
+    private = arc.RUN.parent / 'private'
+    monkeypatch.setattr(arc, 'private_copy', lambda: private)
+    settings = {'open_search_tasks': ['ginkgo_hic', 'herg_ki'], 'paused_search_tasks': ['ginkgo_acsins']}
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+
+    def read(args, **kw):
+        shell.append(args)
+        assert '--track' not in args and '--apply' not in args
+        if '--status' in args or 'status' in args:
+            assert 'folder' not in kw
+            return f'Remaining | {active} confirmed active | 381 ready | 3021 cannot start now\n'
+        assert 'tests/experiments/papers/augmentation_groups.py' in args
+        assert kw.get('folder') == private
+        return PREVIEW
+
+    monkeypatch.setattr(arc, 'run', read)
+    arc.main(['groups'])
+    out = capsys.readouterr().out
+    assert len(shell) == 2 and '92 out-of-fold predictions verified' in out
+    assert GROUP_TOKEN not in out and '--resume-task' not in out
+    assert arc.command('groups') in out
+    if active:
+        assert arc.command('install') not in out and '--pause-task ginkgo_hic --apply' in out
+        assert 'herg_ki' not in out
+    else:
+        assert arc.command('install') + ' && ' + arc.command('groups') in out
+        assert '--pause-task' not in out
+    with pytest.raises(ValueError, match='installed worker'):
+        arc.main(['groups', GROUP_TOKEN])
+    assert len(shell) == 2
+
+
+def test_group_check_refuses_login_or_wrong_id(shell, monkeypatch):
+    with pytest.raises(ValueError, match='interactive'):
+        arc.main(['groups'])
+    session(monkeypatch)
+    with pytest.raises(SystemExit):
+        arc.main(['groups', 'f' * 16])
+    assert not shell
+
+
+def test_installed_group_review_has_its_own_id_and_resume_names(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    settings = {'paused_search_tasks': ['ginkgo_hic', 'flab_binding_adams', 'herg_ki']}
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+
+    def read(args, **kw):
+        shell.append(args)
+        if '--verify' in args:
+            assert args[-2:] == [arc.WORKER, str(arc.RUN)]
+            return 'Checked worker\n'
+        assert kw.get('folder') == arc.REPO and '--check' not in args
+        if '--apply' in args:
+            assert args[-1] == GROUP_TOKEN
+            return GROUP_CHECK + 'Approved one retry for each of 1 failed augmentation searches.\n'
+        return PREVIEW
+
+    monkeypatch.setattr(arc, 'run', read)
+    arc.main(['groups'])
+    out = capsys.readouterr().out
+    assert arc.command('groups', GROUP_TOKEN) in out and '--resume-task' not in out
+    assert len(shell) == 1 and '--apply' not in shell[0]
+    arc.main(['groups', GROUP_TOKEN])
+    out = capsys.readouterr().out
+    assert len(shell) == 3 and '--verify' in shell[-1]
+    assert '--resume-task ginkgo_hic --apply' in out and 'herg_ki' not in out and 'adams' not in out
+    assert not any('--resume-task' in args for args in shell)
+
+
+@pytest.mark.parametrize('complete', [False, True])
+def test_automatic_group_retry_and_incomplete_report(shell, monkeypatch, capsys, complete):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    result = ('Group split failures matched | 2 | automatic retries 2 | need a reviewed retry 0\n'
+              'No extra attempts needed for the matched failures. No changes.\n')
+    monkeypatch.setattr(arc, 'run', lambda *a, **kw: result if complete else '')
+    if complete:
+        arc.main(['groups'])
+        out = capsys.readouterr().out
+        assert 'automatic retries 2' in out and '--apply' not in out
+    else:
+        with pytest.raises(ValueError, match='did not finish'):
+            arc.main(['groups'])
+        assert '--resume-task' not in capsys.readouterr().out

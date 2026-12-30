@@ -21,7 +21,8 @@ QUEUE = RUN.parent / 'papers_queue_9438890b11b8.pyz'
 QUEUE_DIGEST = '9438890b11b86ffb44b64ad3abb5edf2be59cb2ebd090bbc0146f6739c1c5f3d'
 OLD = '1e8bd14559717c4e88b7d63679e9d6ff23ed1131'
 PREVIOUS = '6d4614bd7c1a8be4fe2c902a37757a73da754806'
-WORKER = '736ad34ed6dfee354c1a64ed0609b63c8cfd4488'
+BEFORE_GROUPS = '736ad34ed6dfee354c1a64ed0609b63c8cfd4488'
+WORKER = 'f7c4936af48dba04d57957b40d79a90c07357daa'
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -46,7 +47,7 @@ def revision():
     if git('branch', '--show-current') != 'similarity-metrics-study':
         raise ValueError('Check the production branch.')
     head = git('rev-parse', 'HEAD')
-    if head not in (OLD, PREVIOUS, WORKER):
+    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, WORKER):
         raise ValueError(f'Check the new ARC revision {head[:12]} before using the December commands.')
     return head
 
@@ -170,7 +171,9 @@ def install(head):
                    cwd=REPO, input=source + '\n', text=True, check=True)
     if revision() != WORKER:
         raise ValueError('Check the installed revision before opening experiments.')
-    print('Review the antibody retries, C04 and C01 with')
+    print('Check capped and uncapped failures with')
+    print(command('groups'))
+    print('Review the separate original antibody retries, C04 and C01 with')
     print(command('review'))
 
 
@@ -248,8 +251,77 @@ def private_copy():
     folder = Path(output.strip())
     if (folder.parent != RUN.parent or folder.resolve() != folder or not folder.is_dir()
             or not re.fullmatch('preview_' + WORKER + '(?:_[a-f0-9]{20})?', folder.name)):
-        raise ValueError('Check the location of the private C01 checkout.')
+        raise ValueError('Check the location of the private checkout.')
     return folder
+
+
+GINKGO = ('ginkgo_hic', 'ginkgo_acsins', 'ginkgo_colloidal', 'ginkgo_titer')
+
+
+def ginkgo_tasks(*, paused):
+    cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
+    names = cfg.get('paused_search_tasks' if paused else 'open_search_tasks', [])
+    return [name for name in GINKGO if name in names]
+
+
+def ginkgo_command(names, *, resume):
+    """Print the exact list. Keep any different or unrelated pause unchanged."""
+    return ('cd ' + shlex.quote(str(REPO)) + ' && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && '
+            + shlex.join([*PY, str(PAPERS / 'search_start.py'), '--run', str(RUN),
+                          '--resume-task' if resume else '--pause-task', *names, '--apply']))
+
+
+def group_check(head, token=None):
+    """A private copy can verify predictions while the earlier worker is busy."""
+    interactive()
+    if token and head != WORKER:
+        raise ValueError('Use the installed worker for retries. No changes made.')
+    folder = REPO if head == WORKER else private_copy()
+    args = [*PY, str(PAPERS / 'augmentation_groups.py'), '--run', str(RUN)]
+    if token:
+        args += ['--apply', token]
+    output = run(args, capture=True, silent=True, folder=folder)
+    previews = re.findall(r'^Preview only \| (\d+) group retries \| --apply ([0-9a-f]{20})$', output, re.M)
+    for line in output.splitlines():
+        if (line.startswith(('Group split failures matched |', 'ARC interactive job ', 'Approved one retry'))
+                or 'out-of-fold predictions verified' in line):
+            print(line)
+    if output.count('Group split failures matched |') != 1:
+        raise ValueError('The split check did not finish. Review the output before retrying.')
+    if head != WORKER:
+        print(f'Private check only. ARC still uses {head[:8]}. No changes to the ledger or jobs.')
+        status = run([x for x in queue_args(head, status=True) if x != '--track'],
+                     capture=True, silent=True)
+        for line in status.splitlines():
+            if line.startswith(('Remaining | ', 'Now | 64G |')):
+                print(line)
+        if idle(status):
+            print('To verify and install the corrected worker and check the failures again')
+            print(command('install') + ' && ' + command('groups'))
+        else:
+            names = ginkgo_tasks(paused=False)
+            if names:
+                print('To pause new Ginkgo searches while earlier jobs finish')
+                print(ginkgo_command(names, resume=False))
+            print('Keep the current jobs. Check again inside a free ARC interactive allocation with')
+            print(command('groups'))
+        return
+    if previews:
+        if token or len(previews) != 1:
+            raise ValueError('Check the failed searches again.')
+        count, preview = previews[0]
+        print(f'To allow one more attempt on each of {count} checked searches')
+        print(command('groups', preview))
+        return
+    if 'No extra attempts needed' not in output and 'Approved one retry' not in output:
+        raise ValueError('Check the failed searches again before lifting any pause.')
+    names = ginkgo_tasks(paused=True)
+    if names:
+        run([*PY, str(SCRIPTS / 'papers_install.py'), '--verify', WORKER, str(RUN)], capture=True)
+        print('To resume the paused Ginkgo searches with the corrected worker')
+        print(ginkgo_command(names, resume=True))
+    else:
+        print('No Ginkgo pause to lift. Workers can take eligible retries.')
 
 
 def c01(*, apply=False):
@@ -289,7 +361,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
                    choices=['status', 'details', 'searches', 'queue', 'install', 'review',
-                            'retries', 'c04', 'c01-check', 'c01'])
+                            'retries', 'c04', 'c01-check', 'c01', 'groups'])
     p.add_argument('id', nargs='?')
     p.add_argument('--details', action='store_true', help='read individual job progress only')
     a = p.parse_args(argv)
@@ -300,8 +372,8 @@ def main(argv=None):
     if a.action == 'c01-check':
         if a.id is not None and not re.fullmatch('[0-9a-f]{64}', a.id):
             p.error('Use the timeout ID printed by the private C01 check.')
-    elif a.id is not None and (a.action not in ('searches', 'retries') or not re.fullmatch('[0-9a-f]{20}', a.id)):
-        p.error('Only searches and retries take their reviewed preview ID.')
+    elif a.id is not None and (a.action not in ('searches', 'retries', 'groups') or not re.fullmatch('[0-9a-f]{20}', a.id)):
+        p.error('Only searches, retries and groups take a reviewed preview ID.')
     if a.action == 'retries' and not a.id:
         p.error('Check the current failed searches with the review command first.')
     head = revision()
@@ -312,6 +384,8 @@ def main(argv=None):
             print('No submission by this preview. To check the latest demand use', file=sys.stderr)
             print(command('queue'), file=sys.stderr)
             raise
+    elif a.action == 'groups':
+        group_check(head, a.id)
     elif a.action == 'details':
         details()
     elif a.action == 'c01-check':
@@ -332,6 +406,9 @@ def main(argv=None):
             searches()
         else:
             queue_advice(message, head)
+            if head != WORKER or ginkgo_tasks(paused=True):
+                print('Check capped and uncapped failures in a free ARC interactive allocation')
+                print(command('groups'))
         if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
             print('In a free 8 CPU, 64G ARC interactive session, check C01 on CDR L3')
             print(command('c01-check'))
