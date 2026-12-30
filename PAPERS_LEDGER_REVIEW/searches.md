@@ -4,6 +4,20 @@
 
 **Two different results matter.** The prediction tables need a hybrid chosen without using the test samples. The advice to users needs a fair measurement of how much time a shorter search saves and how much accuracy it gives up. Fast never has to choose the prediction result.
 
+## Which Pruned scores are available before a fold finishes?
+
+**30 December · ARC at `1e8bd145`.** A missing original score in `ledger.py search-report` can mean a capped or uncapped search is still outstanding. The [score report](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/tests/slurm_scripts/papers_tonight.py) checks each saved method independently. Only a fold with all requested methods verified on the same inputs can supply a prediction.
+
+For the scores in an ARC interactive session, run
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && python3 -Bu tests/slurm_scripts/papers_tonight.py --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 --scores
+```
+
+The [updated report](https://github.com/adpunt/KIRBy/commit/eb2c8e8ff8ad45ae2e9ee1007305058529ac3621) also shows individual scores in `search-report` for a named task. The report counts verified original, capped and uncapped searches separately. The December plan contains 195 original, 155 capped and 155 uncapped searches on 195 outer folds. These are planned counts.
+
+**Mac check only.** In an artificial LogD run, the original score stayed visible while capped had failed and uncapped was running. Completing uncapped still left the fold unfinished. Completing capped gave one verified fold. Removing a completed method’s database raised an error. All 113 [report and search checks](../tests/test_papers_search_report.py) passed in 70.09 seconds. A separate check with the ARC revision’s Python files reproduced the saved score lines without changing any result files. The update still needs deployment on ARC.
+
 ## Which hybrid supplies the prediction?
 
 **Adelaide, 26 December 2026.** “papers 2 and 3 experiments primarily take from those sets of searches, selecting the best hybrid”. The two sources are the main Pruned searches and the Reduced searches derived from them. The earlier proposal to take Full winners has been withdrawn.
