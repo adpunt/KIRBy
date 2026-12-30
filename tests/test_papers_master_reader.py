@@ -98,6 +98,23 @@ def test_live_pruned_times_use_only_the_reviewed_reader(capsys):
     assert all(s not in cmd for s in ('--apply', 'sbatch', 'git pull', 'replan', '--install'))
 
 
+def test_waiting_jobs_and_ready_work_in_the_same_preview(capsys):
+    import re
+
+    assert master.main(['--topic', 'queue']) == 0
+    text = ' '.join(capsys.readouterr().out.split())
+    after = text.split('after opening the additional Pruned searches.', 1)[1].split('Three original searches', 1)[0]
+    waiting, covered, ready = map(int, re.search(
+        r'(\d+) waiting jobs covered (\d+) of (\d+) ready calculations', after).groups())
+    extra = int(re.search(r'preview called for (\d+) more', after)[1])
+    searches, pretraining, builds = map(int, re.search(
+        r'(\d+) Pruned searches, (\d+) pretraining comparisons and (\d+) builds', after).groups())
+    first, retries = map(int, re.search(r'(\d+) first attempts and (\d+) retries', after).groups())
+    assert covered <= waiting and covered + extra == ready == searches + pretraining + builds == first + retries
+    assert 'Neither paper nor any initial model sweep was open.' in after
+    assert 'Before the additional Pruned searches.' in text
+
+
 def test_c33_decisions_cover_every_task_once(capsys):
     tasks = master.read_tasks()
     assert master.main(['--c33']) == 0

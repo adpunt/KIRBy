@@ -12,7 +12,7 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 
 Save the line under **To repeat this check**. The full file path works in other ARC sessions. If the file is missing, repeat the command above. The master list prints the same line with `--next`.
 
-1. **Add the approved searches.** The preview should show 31 tasks and 310 additions. The printed `searches` command keeps the 195 original searches and adds 155 capped and 155 uncapped ones. Repeating the same request preserves earlier attempts. Existing jobs can take the new work after their current calculation.
+1. **Keep all 505 Pruned searches.** ARC confirmed the 195 originals plus 155 capped and 155 uncapped searches on 30 December. The reader prints `searches` only for a plan that still needs the additional methods. Existing jobs read the plan again between calculations.
 2. **Cover ready work.** Run the printed `queue` command on ARC login after each change. A preview subtracts the waiting jobs with enough time and memory. To request the gap, run the line ending in `--preview-id` and its code once. For a changed request or partial submission, preview again. When everything is covered no submission is needed.
 3. **Check C01 in a free ARC interactive session.** Use 8 CPUs and 64G. Run the printed `c01-check` command. A private copy can check every single view on CDR L3 while current workers continue. The check reads verified results again on a repeat. For a timeout, use the new line ending in the timeout ID.
 4. **Update the worker when available.** Repeat the saved reader command after the earlier workers finish. At zero active calculations, follow the interactive allocation and installation commands. Wait for a node before running `install`. The [installer](https://github.com/adpunt/KIRBy/blob/736ad34ed6dfee354c1a64ed0609b63c8cfd4488/tests/slurm_scripts/papers_install.py) checks active and unconfirmed work again, preserves the reviewed local edits and checks the saved Pruned folds.
@@ -20,6 +20,8 @@ Save the line under **To repeat this check**. The full file path works in other 
 6. **Return to ARC login and recheck coverage.** Workers continue to take eligible calculations without the chat. Run `queue` after each change. Additional submissions require the command from the preview.
 
 Paper 3 waits for the coefficient review. Selecting larger C33 budgets for prediction needs the dataset list. [Crop](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) needs an interactive check with the proposed initial fit. Per-time-step fits remain on hold.
+
+**30 December, 01:28 UTC · after adding the searches.** The 135 waiting jobs covered 135 of 383 ready calculations. The preview showed a gap of 248 additional 48-hour jobs and no extra long job. There were 13 active calculations. Recheck after submission. If the preview expires or only part of the request goes through, use `queue` again. The next preview accounts for jobs already waiting. The initial per-series sweep still has zero planned fits.
 
 **30 December · last report before adding searches.** The 135 waiting jobs covered all 103 ready calculations. The 40 eligible timeout retries are included. Thirteen calculations were active. Slurm gave no start estimates. The report lacked measured times for 86 calculations. The 142 completions include three beyond the dated fold report. The queue report supplied no individual scores.
 
