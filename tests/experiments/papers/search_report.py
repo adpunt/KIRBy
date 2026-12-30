@@ -12,9 +12,13 @@ def _time(seconds):
     return 'time unavailable' if seconds is None else f'{seconds:g} seconds'
 
 
+def _method_name(method):
+    return 'original' if method == 'none' else method
+
+
 def _undefined_general(source):
     for method, counts in source.get('undefined_spearman', {}).items():
-        label = 'original' if method == 'none' else method
+        label = _method_name(method)
         print(f"  General | {label} | Undefined Spearman | {counts['pruning']} during pruning "
               f"| {counts['all']} after all inner folds | excluded from ranking")
 
@@ -24,12 +28,35 @@ def _undefined_comparison(result):
     return f' | {n} undefined Spearman excluded from ranking' if n else ''
 
 
+def _verified_method(current, settings, name, key):
+    from experiments.papers import main_augmentation as aug
+
+    fold, method = aug.parse(settings, name, 'search_pruned', key)
+    audit.verify_search_scores(settings, name, 'search_pruned', key)
+    pruned_winners.bound_inputs(current.root, settings, name, fold, method=method)
+    source = pruned_winners.load(current.root, settings, name, fold, method=method, verify=True)
+    return fold, method, source
+
+
+def _print_method(name, fold, method, source, unit):
+    direction = 'lower' if source['lower_is_better'] else 'higher'
+    metric = 'AUROC' if source['metric'] == 'auc' else source['metric']
+    scores = []
+    for model, result in source['models'].items():
+        budgets = ', '.join(map(str, result['top_budgets']))
+        scores.append(f"{model} {result['score']:.8g} at {budgets} features")
+    print(f'{name} | fold {fold} | {_method_name(method)} | {metric}, {direction} is better | '
+          + ' | '.join(scores) + f" | {_time(unit.get('seconds'))}")
+    _undefined_general(source)
+
+
 def completed_pruned(current, *, show_scores=True):
     """Check each recorded search independently, even while the other methods are running."""
     from experiments.papers import main_augmentation as aug
 
     settings = current.settings(False)
     recorded = verified = folds = errors = 0
+    planned, confirmed = Counter(), Counter()
     if show_scores:
         print('General pruned searches | inner validation scores | requested feature budgets')
         print('Time covers all models in the recorded attempt. Earlier attempts are excluded.')
@@ -40,15 +67,14 @@ def completed_pruned(current, *, show_scores=True):
         required = aug.methods(settings, name)
         checked = {}
         for key, unit in step.get('units', {}).items():
+            match = aug.UNIT_RE.fullmatch(key)
+            if match:
+                planned[match[2] or 'none'] += 1
             if unit['status'] != 'ok':
                 continue
             recorded += 1
             try:
-                fold, method = aug.parse(settings, name, 'search_pruned', key)
-                audit.verify_search_scores(settings, name, 'search_pruned', key)
-                pruned_winners.bound_inputs(current.root, settings, name, fold, method=method)
-                source = pruned_winners.load(current.root, settings, name, fold,
-                                             method=method, verify=True)
+                fold, method, source = _verified_method(current, settings, name, key)
                 checked.setdefault(fold, {})[method] = (source, unit)
             except ERRORS as exc:
                 print(f'Invalid pruned search | {name} {key} | {exc}')
@@ -67,23 +93,39 @@ def completed_pruned(current, *, show_scores=True):
                     continue
                 source, unit = checks[method]
                 verified += 1
-                if not show_scores:
-                    continue
-                direction = 'lower' if source['lower_is_better'] else 'higher'
-                metric = 'AUROC' if source['metric'] == 'auc' else source['metric']
-                label = 'original' if method == 'none' else method
-                scores = []
-                for model, result in source['models'].items():
-                    budgets = ', '.join(map(str, result['top_budgets']))
-                    scores.append(f"{model} {result['score']:.8g} at {budgets} features")
-                print(f'{name} | fold {fold} | {label} | {metric}, {direction} is better | '
-                      + ' | '.join(scores) + f" | {_time(unit.get('seconds'))}")
-                _undefined_general(source)
+                confirmed[method] += 1
+                if show_scores:
+                    _print_method(name, fold, method, source, unit)
     noun = 'search' if recorded == 1 else 'searches'
     fold_noun = 'fold' if folds == 1 else 'folds'
     print(f'Verified {verified} of {recorded} recorded pruned {noun} | '
           f'{folds} outer {fold_noun} with every requested method verified')
+    if any(planned[m] for m in aug.METHODS):
+        for method in ('none', *aug.METHODS):
+            if planned[method]:
+                noun = 'search' if planned[method] == 1 else 'searches'
+                print(f'Pruned {_method_name(method)} | {confirmed[method]} of '
+                      f'{planned[method]} planned {noun} verified')
     return errors
+
+
+def _unfinished_folds(current, name, pruned, methods, errors):
+    """Verify individual results without letting an unfinished fold enter comparisons."""
+    from experiments.papers import main_augmentation as aug
+
+    settings = current.settings(False)
+    for fold in range(settings['n_outer_folds']):
+        keys = [aug.key(fold, m) for m in methods]
+        done = [key for key in keys if pruned.get(key, {}).get('status') == 'ok']
+        if len(done) == len(keys):
+            continue  # The combined check already read every method.
+        for key in done:
+            try:
+                _, method, source = _verified_method(current, settings, name, key)
+            except ERRORS as exc:
+                errors.append(f'{key} | {exc}')
+            else:
+                yield fold, method, source, pruned[key]
 
 
 def _scores(model, selected, metric):
@@ -276,12 +318,22 @@ def _task(current, name, detailed, *, matched=False, summary=False):
             errors.append(f'{key} | {exc}')
     active = counts(pruned) + counts(checks) + counts(reduced_units) + counts(fast_units)
     n_folds = sum(P.SEARCH_UNIT_RE.fullmatch(k) is not None for k in pruned)
+    scope = ''
     if len(methods) > 1:
+        scope = ' with every requested method'
+        separate = Counter()
+        if not matched:
+            for fold, method, result, unit in _unfinished_folds(current, name, pruned, methods, errors):
+                separate[method] += 1
+                if detailed:
+                    _print_method(name, fold, method, result, unit)
         for method in methods:
             completed = sum(pruned.get(aug.key(i, method), {}).get('status') == 'ok'
                             for i in range(settings['n_outer_folds']))
-            print(f"{name} | pruned {method} | {completed}/{n_folds} folds recorded complete")
-    print(f"{name} | verified pruned folds {len(sources)}/{n_folds} "
+            checked = '' if matched else f' | {len(sources) + separate[method]} verified'
+            print(f"{name} | pruned {_method_name(method)} | "
+                  f"{completed}/{n_folds} folds recorded complete{checked}")
+    print(f"{name} | verified pruned folds {len(sources)}/{n_folds}{scope} "
           f"| verified comparisons {len(comparisons)}/{len(checks)} "
           f"| {verified('matching fast folds', fast, fast_units)} "
           f"| {verified('reduced comparisons', reduced, reduced_units)} "
@@ -318,7 +370,7 @@ def _task(current, name, detailed, *, matched=False, summary=False):
             if len(methods) > 1:
                 for method in methods:
                     timing = pruned[aug.key(fold, method)].get('seconds')
-                    print(f"Fold {fold} | pruned {method} | {_time(timing)}")
+                    print(f"Fold {fold} | pruned {_method_name(method)} | {_time(timing)}")
             direction = 'lower' if source['lower_is_better'] else 'higher'
             print(f"Fold {fold} | inner {source['metric']}, {direction} is better "
                   + (f"| pruned unit across all models and budgets {_time(work.get('seconds'))}"
@@ -329,7 +381,7 @@ def _task(current, name, detailed, *, matched=False, summary=False):
                 if fold in fast:
                     result = fast[fold][model]
                     method = aug.fast_method(settings, name)
-                    label = 'original' if method == 'none' else method
+                    label = _method_name(method)
                     timing = fast_units[P.SEARCH_UNIT.format(fold=fold)].get('seconds')
                     print(f"    Fast best {result['score']} {source['metric']} | {label} "
                           f"| {result['configurations']} configurations "

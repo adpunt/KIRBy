@@ -191,6 +191,9 @@ def test_scores_before_all_methods_finish(tmp_path, sample, monkeypatch, capsys)
     assert sorted(verified) == ['logd', 'tz_her2_binary']
     totals = capsys.readouterr().out
     assert 'Verified 2 of 2' in totals and '1 outer fold with' in totals
+    assert 'Pruned original | 2 of 4 planned searches verified' in totals
+    assert 'Pruned capped | 0 of 1 planned search verified' in totals
+    assert 'Pruned uncapped | 0 of 1 planned search verified' in totals
     assert 'features' not in totals and 'seconds' not in totals
     units['search_f2']['status'] = 'running'
 
@@ -203,3 +206,83 @@ def test_scores_before_all_methods_finish(tmp_path, sample, monkeypatch, capsys)
     assert 'missing kNN score' in out and 'features' not in out and 'Verified 0 of 1' in out
     assert search_report.completed_pruned(run, show_scores=False) == 1
     assert 'missing kNN score' in capsys.readouterr().out
+
+
+@pytest.fixture
+def partial(tmp_path):
+    """Keep one fold open while saving scores for its methods independently."""
+    from _papers_search_fixture import write_scores
+    from experiments.papers import main_augmentation as aug
+
+    settings = ledger.default_settings(tmp_path / 'cache', None)
+    settings['experiments_search'] = 'pruned'
+    settings['open']['search_pruned'] = True
+    settings['searches']['pruned'][aug.FIELD] = list(aug.METHODS)
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    row = P.build_row('logd', settings=settings)
+    work = next(s['units'] for s in row['stages'] if s['name'] == 'search_pruned')
+    work['search_f0__capped'].update(status='failed', attempts=1)
+    work['search_f0__uncapped'].update(status='running', attempts=1)
+
+    def store(method):
+        path = write_scores(tmp_path, 'logd', 'pruned', 0, method=method, winners=True)
+        work[aug.key(0, method)].update(status='ok', attempts=1, seconds=17)
+        (tmp_path / 'ledger.json').write_text(json.dumps(dict(kind='papers', rows={'logd': row})))
+        return path
+
+    return store
+
+
+def test_report_shows_original_score_during_failed_and_running_searches(tmp_path, partial, capsys):
+    partial('none')
+    before = (tmp_path / 'ledger.json').read_bytes()
+    capsys.readouterr()
+    assert search_report.run(tmp_path, 'logd') == 0
+    out = capsys.readouterr().out
+    assert 'logd | fold 0 | original | rmse, lower is better' in out
+    assert '17 seconds' in out
+    assert 'pruned original | 1/5 folds recorded complete | 1 verified' in out
+    assert 'verified pruned folds 0/5 with every requested method' in out
+    assert 'Comparison pending' not in out
+    assert search_report.run(tmp_path, 'logd', matched=True) == 0
+    matches = capsys.readouterr().out
+    assert 'waiting for the first verified full comparison' in matches
+    assert 'fold 0 | original | rmse' not in matches
+    assert search_report.run(tmp_path) == 0
+    totals = capsys.readouterr().out
+    assert 'pruned original | 1/5 folds recorded complete | 1 verified' in totals
+    assert 'features' not in totals
+    assert (tmp_path / 'ledger.json').read_bytes() == before
+
+
+def test_report_checks_augmented_searches_that_finish_first(tmp_path, partial, capsys):
+    partial('uncapped')
+    partial('capped')
+    capsys.readouterr()
+    assert search_report.run(tmp_path, 'logd') == 0
+    out = capsys.readouterr().out
+    for method in ('capped', 'uncapped'):
+        assert f'logd | fold 0 | {method} | rmse, lower is better' in out
+    assert 'fold 0 | original' not in out
+    assert 'verified pruned folds 0/5 with every requested method' in out
+    partial('none')
+    assert search_report.run(tmp_path, 'logd') == 0
+    out = capsys.readouterr().out
+    assert 'verified pruned folds 1/5 with every requested method' in out
+    assert out.count('Fold 0 | inner rmse') == 1
+    assert 'logd | fold 0 | uncapped | rmse' not in out
+    for method in ('original', 'capped', 'uncapped'):
+        assert f'pruned {method} | 1/5 folds recorded complete | 1 verified' in out
+
+
+def test_invalid_unpaired_method_is_never_shown_as_verified(tmp_path, partial, capsys):
+    partial('none')
+    bad = partial('uncapped')
+    bad.rename(bad.with_suffix('.absent'))
+    capsys.readouterr()
+    assert search_report.run(tmp_path, 'logd') == 1
+    out = capsys.readouterr().out
+    assert 'Invalid evidence | search_f0__uncapped' in out
+    assert 'pruned uncapped | 1/5 folds recorded complete | 0 verified' in out
+    assert 'logd | fold 0 | original | rmse' in out
+    assert 'logd | fold 0 | uncapped | rmse' not in out
