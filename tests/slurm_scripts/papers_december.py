@@ -763,6 +763,39 @@ def check_c01(head, token):
         print(command())
 
 
+def _c01_ranges(output, path):
+    """Summarise the printed five-fold means without selecting a view on the held-out data."""
+    headers = [s for s in output if s.startswith('Private C01 | ')]
+    match = re.fullmatch(r'Private C01 \| (lightgbm, xgboost|xgboost, lightgbm) \| ([1-9]\d*) views \| 5 folds',
+                         headers[0]) if len(headers) == 1 else None
+    fallback = f'C01 | Check the individual scores in {path}'
+    if not match:
+        return fallback
+    models = match[1].split(', ')
+    scores = {}
+    for line in output[output.index(headers[0]) + 1:]:
+        if ' | mean held-out ' not in line:
+            continue
+        view, sep, values = line.strip().partition(' | mean held-out auc | ')
+        if not sep or not view or view in scores:
+            return fallback
+        try:
+            pairs = [item.split() for item in values.split(', ')]
+            row = {model: float(value) for model, value in pairs}
+        except ValueError:
+            return fallback
+        if len(pairs) != len(models) or row.keys() != set(models) or not all(0 <= v <= 1 for v in row.values()):
+            return fallback
+        scores[view] = row
+    if str(len(scores)) != match[2]:
+        return fallback
+    items = [f'C01 | range of mean held-out AUROC across {len(scores)} individual views']
+    for model in models:
+        values = [row[model] for row in scores.values()]
+        items.append(f'{model} {min(values):.6g} to {max(values):.6g}')
+    return ' | '.join(items)
+
+
 def private_checks(head):
     """One interactive session, three independent checks, then a read-only preview."""
     interactive(CROP_SESSION)
@@ -806,7 +839,12 @@ def private_checks(head):
         for line in output:
             if line.startswith(lines) or ' further finishes during verification.' in line:
                 print(line, flush=True)
+        if action == 'c01-check':
+            print(_c01_ranges(output, path), flush=True)
     if failed:
+        if 'Crop' not in failed and revision() == head:
+            print('To check the successful Crop fit separately without changing settings')
+            print(command('crop'), flush=True)
         raise ValueError('Check ' + ', '.join(failed) + '. No settings changed or jobs submitted.')
     if revision() != head:
         raise ValueError('The checkout changed during the checks. Read the reports before continuing.')

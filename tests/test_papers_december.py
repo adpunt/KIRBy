@@ -489,6 +489,21 @@ def test_previous_revision_cannot_enable_c01_while_jobs_are_active(shell, monkey
     assert all('--apply' not in args for args in shell)
 
 
+def test_c01_shows_the_score_range_across_views_without_selecting_one():
+    header = 'Private C01 | lightgbm, xgboost | 2 views | 5 folds'
+    a = '  a | mean held-out auc | lightgbm 0.745, xgboost 0.655'
+    b = '  b | mean held-out auc | xgboost 0.659, lightgbm 0.747'
+    for lines in ([header, a, b], [header, b, a]):
+        assert arc._c01_ranges(lines, 'C01.log') == (
+            'C01 | range of mean held-out AUROC across 2 individual views'
+            ' | lightgbm 0.745 to 0.747 | xgboost 0.655 to 0.659')
+    for lines in ([header, a], [header, a, a], [header, a, b, b], [header, a, b, header],
+                  [header, a, b.replace('auc', 'rmse')], [header, a, b.replace('xgboost', 'lightgbm')],
+                  [header, a, b.replace('0.659', 'nan')], [header, a, b.replace('0.747', '1.001')],
+                  [header, a, b.replace('0.747', 'broken')]):
+        assert arc._c01_ranges(lines, 'C01.log') == 'C01 | Check the individual scores in C01.log'
+
+
 def test_three_private_checks_need_one_interactive_session_and_no_approval_id(shell, monkeypatch):
     with pytest.raises(ValueError, match='cpus-per-task=4 --mem=16G'):
         arc.main(['checks'])
@@ -506,7 +521,9 @@ def test_combined_checks_keep_reports_and_never_apply(shell, monkeypatch, capsys
     token = 'd' * 64
     saved = {
         'crop-check': 'December ledger | initial sweeps closed\nucr_crop | 0 planned\nCrop | job 321 | 16 GiB',
-        'c01-check': 'Private C01 | /private/example\nPrivate C01 | lightgbm, xgboost | 6 views | 5 folds',
+        'c01-check': ('Private C01 | /private/example\nPrivate C01 | lightgbm, xgboost | 2 views | 5 folds\n'
+                      '  a | mean held-out auc | lightgbm 0.745, xgboost 0.655\n'
+                      '  b | mean held-out auc | lightgbm 0.747, xgboost 0.659'),
         'scores': 'Pruned | 75 verified\noriginal | 20 won\nScores and matched times | /private/scores',
     }
     def reader(args, *, stdout, stderr):
@@ -545,8 +562,10 @@ def test_combined_checks_keep_reports_and_never_apply(shell, monkeypatch, capsys
         assert arc.command('c01-check', token) in out
     if problem == 'missing':
         assert 'C01 on CDR L3 needs checking' in out
+    assert (arc.command('crop') in out.splitlines()) == (problem in ('missing', 'c01-check', 'scores'))
+    assert ('lightgbm 0.745 to 0.747' in out) == (problem not in ('stop', 'missing', 'c01-check'))
     if not problem:
-        assert 'Crop | job 321' in out and '6 views | 5 folds' in out and '75 verified' in out
+        assert 'Crop | job 321' in out and '2 views | 5 folds' in out and '75 verified' in out
         assert 'initial sweeps closed' in out and '0 planned' in out
 
 
