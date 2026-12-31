@@ -101,7 +101,7 @@ def _match(review, key, role, batch, name):
             review.conflicts[affected] = f'BEANS values or feature order differ for {name}'
 
 
-def read(review, result):
+def read(review, result, *, allocation=None):
     """Check the recorded predictions once per fit and the three measurements in either order."""
     from experiments.beans import data, evidence
 
@@ -117,6 +117,8 @@ def read(review, result):
     if review.values is None:
         review.values = data.load()
     checked, details = evidence.read(path, review.values, spec, with_details=True, published=result)
+    if allocation is not None:
+        check_job(details, **allocation)
     batch = details['input']
     start = inventory.view_id(spec)
     measurements = {start: batch}

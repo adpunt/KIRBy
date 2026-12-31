@@ -26,7 +26,7 @@ DISTANCES = {key: (name, step, key) for name, step, key in early.CASES if key in
 VIEWS = next(job for job in early.CASES if job[-1] == 'reps')
 
 
-def allocation(source, *, group_check=False, c01_task=None, crop_task=None):
+def allocation(source, *, group_check=False, c01_task=None, crop_task=None, beans_check=False):
     """Check the actual allocation even if a previous shell exported Slurm variables."""
     early.session(source)
     job = os.environ['SLURM_JOB_ID']
@@ -42,7 +42,11 @@ def allocation(source, *, group_check=False, c01_task=None, crop_task=None):
             or fields.get('Partition') != 'interactive'
             or fields.get('NumNodes', '1') != '1' or 'gpu' in allocated):
         raise ValueError(f'Cannot verify a running interactive ARC CPU allocation for job {job}')
-    if crop_task is not None:
+    if beans_check:
+        if beans_check is not True or group_check or c01_task is not None or crop_task is not None:
+            raise ValueError('Use the BEANS allocation only for the 30 archived calls')
+        need_cpu, need_gb = 4, 16
+    elif crop_task is not None:
         if group_check or c01_task is not None or crop_task != 'ucr_crop':
             raise ValueError('Use the smaller Crop allocation only for the first sequence fit')
         need_cpu, need_gb = 4, 16

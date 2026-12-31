@@ -285,6 +285,7 @@ def test_worker_detected_after_queue_check(installation):
     'tests/experiments/cliffs/CLIFF_SETTINGS.json',
     'tests/experiments/blueprint_transfer_pairs.txt',
     'tests/experiments/framework/f18_distance_metric_sweep.py',
+    'tests/experiments/beans/fit.py',
 ])
 def test_worker_reads_inputs_even_when_its_own_code_is_unchanged(installation, name):
     from slurm_scripts import papers_install, papers_tonight

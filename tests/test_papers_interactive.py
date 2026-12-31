@@ -56,6 +56,18 @@ SMALL = ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
          'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
 
 
+def test_beans_allocation_is_specific_to_the_archived_calls(source, monkeypatch):
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL)
+    assert app.allocation(source, beans_check=True) == 16
+    for other in (dict(group_check=True), dict(c01_task='cdr_flexibility_l3'), dict(crop_task='ucr_crop')):
+        with pytest.raises(ValueError, match='archived calls'):
+            app.allocation(source, beans_check=True, **other)
+    for line in (SMALL.replace('mem=16G', 'mem=15G'), SMALL.replace('CPUs/Task=4', 'CPUs/Task=3')):
+        monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: line)
+        with pytest.raises(ValueError, match='need 4 CPUs and 16G'):
+            app.allocation(source, beans_check=True)
+
+
 def test_small_crop_allocation_is_specific_to_the_sequence_check(source, monkeypatch):
     monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL)
     assert app.allocation(source, crop_task='ucr_crop') == 16

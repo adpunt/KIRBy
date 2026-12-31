@@ -45,7 +45,7 @@ def worker_paths():
              'tests/experiments/papers/qm9_structures.tsv.gz',
              'tests/experiments/cliffs/CLIFF_SETTINGS.json',
              'tests/experiments/framework/f18_distance_metric_sweep.py',
-             'tests/experiments/fi2010/*.py', 'tests/experiments/lsst/*.py',
+             'tests/experiments/fi2010/*.py', 'tests/experiments/lsst/*.py', 'tests/experiments/beans/*.py',
              'tests/experiments/benchmarks/b11_ucr_crop_views.py',
              'tests/experiments/framework/f41_per_series_model_scores.py',
              'tests/experiments/framework/f41_per_time_step_model_scores.py',
