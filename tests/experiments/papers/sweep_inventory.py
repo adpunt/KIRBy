@@ -186,7 +186,8 @@ def _requirements(task, record):
             if isinstance(starting, dict):
                 _object(starting, ('incompatible',), f'{task} incompatible addition for {case}')
                 reason = starting['incompatible']
-                if (task != 'ucr_crop' or views[donor]['width'] != 1
+                if (not (task == 'ucr_crop' and views[donor]['width'] == 1
+                         or task in sweep.robo6_sweep.ADAPTERS and views[donor]['width'] in (1, 2))
                         or not isinstance(reason, str) or not reason.strip()):
                     raise ValueError(f'{task} check the incompatible addition and its reason for {case}')
                 # The standalone fit remains required. It identifies the classifier
@@ -243,6 +244,19 @@ def _addition(spec, views):
     return key
 
 
+def robo6_donors(fits, links):
+    """Match the offered view with the same classifier, seed and membership."""
+    alone = {(case_id(spec), view_id(spec)): key for key, spec in fits.items()
+             if key not in links and not spec['comparison'].get('source_only')}
+    donors = {}
+    for key in links:
+        spec = fits[key]
+        offer, = spec['configuration']['augmentation']['donors']
+        if 'features' not in offer['view']:
+            donors[key] = alone.get((case_id(spec), _donor_id(spec)))
+    return donors
+
+
 def crop_donors(fits, links):
     """Match whole additions to Crop validation fits. Conditional sets have no standalone fit."""
     if not links:
@@ -265,7 +279,14 @@ def crop_donors(fits, links):
 
 
 def _check_incompatible(task, spec, views):
-    """Require the Crop adapter to rule out the addition, even to a single trajectory."""
+    """Require an input restriction verified by the adapter, even for one added trajectory."""
+    if task in sweep.robo6_sweep.ADAPTERS:
+        if spec.get('task') == task:
+            sweep.robo6_sweep.validate(task, spec)
+            model = spec['configuration']['model']
+            if model.get('fixed_view') or model.get('fixed_inputs'):
+                return
+        raise ValueError(f'{task} check the incompatible addition. The classifier needs a fixed input.')
     if (task != 'ucr_crop' or spec.get('task') != task
             or spec['comparison'].get('input') != 'sequence' or _width(task, spec) != 1):
         raise ValueError(f'{task} check the single-trajectory input for {spec["view"]}')
@@ -301,10 +322,13 @@ def _lsst_addition(spec, alone):
 
 def verify_task(task, record, fits, *, selection=False, coverage=None, incompatible=None):
     """Check coverage and exact fit identities. No score is used for admission."""
+    if task in sweep.robo6_sweep.ADAPTERS and isinstance(record, dict) and 'folds' in record:
+        return _robo6_folds(task, record, fits, selection, coverage, incompatible)
     alone, additions, deferred, available, waiting = _requirements(task, record)
     views = record['views']
     links = sweep_pairs.pairs(fits)
     crop = crop_donors(fits, links) if task == 'ucr_crop' else {}
+    robo6 = robo6_donors(fits, links) if task in sweep.robo6_sweep.ADAPTERS else {}
     other = _ids(record.get('requested', {}).get('other_additions', []), links,
                  f'{task} other additions', empty=True)
     seen = set()
@@ -319,6 +343,8 @@ def verify_task(task, record, fits, *, selection=False, coverage=None, incompati
         if key in links:
             if task in sweep.lsst_step2_sweep.ADAPTERS and spec['split'] == 'validation':
                 _lsst_addition(spec, alone)
+            if key in robo6 and robo6[key] is None:
+                raise ValueError(f'{task} check the standalone donor for the same model and split at {key}')
             donor = _addition(spec, views)
             if key in crop:
                 if crop[key] is None:
@@ -349,6 +375,10 @@ def verify_task(task, record, fits, *, selection=False, coverage=None, incompati
             fitted[view].add(_lsst_id(spec))
         if view not in checked:
             width = _width(task, spec)
+            if width is None and task in sweep.robo6_sweep.ADAPTERS:
+                maximum = spec['configuration']['view']['maximum_width']
+                if maximum is not None and views[view]['width'] > maximum:
+                    raise ValueError(f"{task} check the fitted width of {spec['view']}")
             if view in fitted and width != 'fitted':
                 raise ValueError(f"{task} check the fixed width of {spec['view']}")
             if width == 'fitted' and type(views[view]['width']) is int:
@@ -380,9 +410,43 @@ def verify_task(task, record, fits, *, selection=False, coverage=None, incompati
                 noun = 'addition' if len(deferred) == 1 else 'additions'
                 reasons.append(f'starting views for {len(deferred)} separate {noun}')
             raise ValueError(f"{task} waiting for {' and '.join(reasons)}. Keep hybrid searches closed.")
+    if selection and task in sweep.robo6_sweep.ADAPTERS and any(
+            spec['split'] != 'validation' and not spec['comparison'].get('source_only')
+            for spec in fits.values()):
+        raise ValueError('Check RoBo6 validation within the released training tracks before selection')
     if incompatible is not None and excluded:
         incompatible[task] = sorted(excluded)
     return len(alone), len(additions)
+
+
+def _robo6_folds(task, record, fits, selection, coverage, incompatible):
+    """A fitted conversion can need an intact addition in just one training fold."""
+    from .robo6_inventory import split_fits
+
+    _object(record, ('folds',), f'{task} fold declarations')
+    groups, declarations = split_fits(fits), record['folds']
+    if not groups or not isinstance(declarations, dict) or groups.keys() != declarations.keys():
+        raise ValueError(f'Check the RoBo6 fold declarations for {task}')
+    n_alone = n_pairs = 0
+    deferred, available, exclusions, waiting = [], [], [], False
+    for fold, part in groups.items():
+        one = declarations[fold]
+        _object(one, ('views', 'cases', 'fit_keys_sha256', 'requested'), f'{task} fold {fold}')
+        checked, excluded = {}, {}
+        alone, pairs = verify_task(task, one, part, selection=selection, coverage=checked,
+                                   incompatible=excluded)
+        n_alone += alone
+        n_pairs += pairs
+        pending, other, needs_choice = checked[task]
+        deferred.extend(pending)
+        available.extend(other)
+        waiting |= needs_choice
+        exclusions.extend(excluded.get(task, ()))
+    if coverage is not None:
+        coverage[task] = (sorted(deferred), sorted(available), waiting)
+    if incompatible is not None and exclusions:
+        incompatible[task] = sorted(exclusions)
+    return n_alone, n_pairs
 
 
 def check_selected_pairs(task, record, fits, selected, models, views):
@@ -398,8 +462,10 @@ def check_selected_pairs(task, record, fits, selected, models, views):
     cases = {case_id(spec): spec['model'] for spec in fits.values()
              if not spec['comparison'].get('source_only') and not sweep_pairs.augmented(spec)
              and _digest(_model(spec)) in variants}
+    declared = record['cases'] if 'folds' not in record else {
+        case: item for fold in record['folds'].values() for case, item in fold['cases'].items()}
     for case, model in cases.items():
-        excluded = record['cases'][case]['incompatible']
+        excluded = declared[case]['incompatible']
         for view, name in inputs.items():
             if view not in excluded and (case, view) not in seen:
                 raise ValueError(f'{task} check the compatible fit for {model} on {name} '
@@ -442,7 +508,7 @@ def _read(root, settings, tasks, candidate):
     if (data['schema'] not in (SCHEMA, REQUESTS) or not isinstance(records, dict)
             or not tasks or records.keys() != tasks):
         raise ValueError(f'Check every new prediction task in {FILE}. Expected {sorted(tasks)}.')
-    with_requests = any(isinstance(r, dict) and 'requested' in r for r in records.values())
+    with_requests = any(isinstance(r, dict) and ('requested' in r or 'folds' in r) for r in records.values())
     if with_requests != (data['schema'] == REQUESTS):
         raise ValueError(f'Use {REQUESTS} for a separate list of requested fits')
     return path, content, records

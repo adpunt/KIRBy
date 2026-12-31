@@ -1,4 +1,4 @@
-"""Check saved inputs and predictions before comparing reviewed Crop and LSST fits.
+"""Check saved inputs and predictions before comparing Crop, LSST and RoBo6 fits.
 
 Read each fit once per report. A later fit may be needed to compare an
 addition with the same inputs on their own, in either publication order.
@@ -23,10 +23,11 @@ class Measurements:
         reviewed = (bool(fits) and sweep.SMOKE not in settings
                     and (inventory.PIN in settings or 'open' in settings))
         self.crop = reviewed and task in sweep.crop_sweep.ADAPTERS
+        self.robo6 = reviewed and task in sweep.robo6_sweep.ADAPTERS
         self.crop_pairs = {}
-        self.review = self.crop or (reviewed and task in sweep.lsst_step2_sweep.ADAPTERS
-                                    and sweep._fit_adapter(task, settings[sweep.STEP][task])
-                                    is sweep.lsst_step2_sweep.ADAPTERS[task])
+        self.review = self.crop or self.robo6 or (
+            reviewed and task in sweep.lsst_step2_sweep.ADAPTERS
+            and sweep._fit_adapter(task, settings[sweep.STEP][task]) is sweep.lsst_step2_sweep.ADAPTERS[task])
 
     def check(self, result):
         if not self.review:
@@ -34,15 +35,67 @@ class Measurements:
         try:
             if self.views is None:
                 record = inventory.reviewed_task(self.root, self.settings, self.task, self.fits)
-                self.views = record['views']
+                self.views = record if self.robo6 else record['views']
             if self.crop:
                 return self._check_crop(result)
+            if self.robo6:
+                return self._check_robo6(result)
             return self._check_lsst(result)
         except (ValueError, OSError, EOFError, BadZipFile, RuntimeError, ImportError, AttributeError, KeyError,
                 IndexError, TypeError, ArithmeticError) as exc:
             # Missing evidence for an existing score must stay distinct from
             # a missing score. Keep the attempt and its files available.
             raise ValueError(f"Check the published {self.task} fit {result['unit']}. {exc}") from exc
+
+    def finish(self):
+        """Verify the same release and weights at the end of each RoBo6 report."""
+        if self.robo6 and self.values is not None:
+            try:
+                self.values.finish()
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, EOFError, BadZipFile) as exc:
+                raise ValueError(f'Check RoBo6 inputs after reading the saved fits. {exc}') from exc
+
+    def report_conflicts(self):
+        """A changed release invalidates all verified results from this report."""
+        try:
+            self.finish()
+        except ValueError as exc:
+            for key in self.fits:
+                self.conflicts.setdefault(key, str(exc))
+        return self.conflicts
+
+    def _check_robo6(self, result):
+        from . import robo6_fit, robo6_inventory
+
+        if self.values is None:
+            self.values = robo6_fit._InputVerification()
+        key = result['unit']
+        spec = self.fits[key]
+        folder = sweep.result_file(self.root, self.task, key).parent / 'evidence' / key
+        expected, notes = robo6_fit._completed(folder, self.task, spec, verification=self.values)
+        if sweep._json(result) != sweep._json(expected):
+            raise ValueError('The RoBo6 score differs from its saved predictions')
+        features = notes['features']
+        if spec['comparison'].get('source_only'):
+            return dict(features_used=features['features'])
+        fold = inventory._digest(spec['comparison']['membership'])
+        record = self.views['folds'][fold] if 'folds' in self.views else self.views
+        order = robo6_inventory.feature_order(record['views'], key, spec, features)
+        for view, digest in order.items():
+            role = fold, view
+            reference, keys = self.identities.setdefault(role, (digest, set()))
+            keys.add(key)
+            if reference != digest:
+                message = f"Different RoBo6 features, order or units for {record['views'][view]['name']}"
+                self.identities[role] = (None, keys)
+                for affected in keys:
+                    self.conflicts[affected] = message
+        if key in self.conflicts:
+            raise ValueError(self.conflicts[key])
+        evidence = dict(features_used=features['features'])
+        if spec['split'] != 'validation':
+            evidence['selection_hold'] = 'RoBo6 selection requires validation within the released training tracks.'
+        return evidence
 
     def _check_crop(self, result):
         from . import crop_data, crop_evidence

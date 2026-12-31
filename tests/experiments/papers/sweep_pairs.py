@@ -72,9 +72,13 @@ def report(task, step, records):
     results = {item['unit']: item for item in records}
     fits = {key: item['spec'] for key, item in results.items()}
     links = pairs(fits)
+    donors = None
     if task == 'ucr_crop':
         from .sweep_inventory import crop_donors
         donors = crop_donors(fits, links)
+    elif task in ('robo6', 'robo6_tabular'):
+        from .sweep_inventory import robo6_donors
+        donors = robo6_donors(fits, links)
     yield f'{task} | augmentation comparisons {len(links)} | starting fits {len(set(links.values()))}'
     for after, before in links.items():
         spec = results[after]['spec']
@@ -85,11 +89,12 @@ def report(task, step, records):
         for name, key in (('Starting fit', before), ('With augmentation', after)):
             state = step['units'][key]['status']
             yield f"  {name} | {_value(results[key], state)} | {key}"
-        if task == 'ucr_crop':
+        if donors is not None:
             if after not in donors:
                 yield '  Conditional features depend on the starting view. Compare the two fits above.'
             elif donors[after] is None:
-                yield '  Missing standalone Crop fit for the added view with this model and split.'
+                dataset = 'Crop' if task == 'ucr_crop' else 'RoBo6'
+                yield f'  Missing standalone {dataset} fit for the added view with this model and split.'
             else:
                 key = donors[after]
                 state = step['units'][key]['status']
@@ -97,7 +102,7 @@ def report(task, step, records):
         if (spec['comparison'].get('additional_observations')
                 and not results[before]['spec']['comparison'].get('additional_observations')):
             yield '  The augmented fit adds observations outside the archive.'
-    if links and task == 'ucr_crop':
+    if links and donors is not None:
         yield 'Check the saved training and validation inputs before selection.'
     elif links:
         yield 'Check the paired predictions before selection. Each donor needs a separate fit to measure its own score.'

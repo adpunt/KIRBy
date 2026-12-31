@@ -112,7 +112,8 @@ def preview(root, *, expected=(), details=False, inventory=None):
         raise ValueError(f'Sweep tasks differ. Missing from plan {sorted(names - old)}. '
                          f'Missing from settings {sorted(old - names)}. Check extend --all --dry-run.')
     status = 'open' if enabled else 'closed'
-    print(f'Initial model fits | shared switch {status} | {len(tasks)} prediction tasks')
+    noun = 'task' if len(tasks) == 1 else 'tasks'
+    print(f'Initial model fits | shared switch {status} | {len(tasks)} prediction {noun}')
     print('If open, before memory and wall checks. A claim needs a separate job check.')
     total = Counter()
     problems = []
@@ -160,7 +161,8 @@ def preview(root, *, expected=(), details=False, inventory=None):
         links = sweep_pairs.pairs(fits)
         if task in reviewed:
             alone, narrow = reviewed[task]
-            summary = f'{narrow} separate whole additions'
+            noun = 'addition' if narrow == 1 else 'additions'
+            summary = f'{narrow} separate whole {noun}'
             if task == 'ucr_crop':
                 summary += f' | {len(links) - narrow} conditional additions'
             elif narrow != len(links):
@@ -204,7 +206,8 @@ def preview(root, *, expected=(), details=False, inventory=None):
                     kind = 'starting fit'
                 else:
                     kind = 'source comparison' if source else 'initial fit'
-                print(f"{task} | {kind} | {spec['model']} | {spec['view']} | {spec['split']} | "
+                split = spec['split'] + (f" fold {spec['fold']}" if 'fold' in spec else '')
+                print(f"{task} | {kind} | {spec['model']} | {spec['view']} | {split} | "
                       f"{spec['metric']} | {devices[key]} | {action} | {key}")
         if extra or changed:
             problems.append(f'{task} outside supplied lists {extra}, different settings {changed}')
@@ -226,8 +229,8 @@ def preview(root, *, expected=(), details=False, inventory=None):
         raise ValueError('Check before opening the shared switch. ' + '. '.join(problems))
     if expected:
         print(f'{sum(total.values())} planned fit keys and settings match the supplied lists.')
-    else:
-        print('No independent fit list supplied. This checks the saved settings and plan only.')
+    elif tasks - reviewed.keys():
+        print('No independent fit list supplied for ' + ', '.join(sorted(tasks - reviewed.keys())) + '.')
     print(f"CPU fits if open {total['CPU first fit'] + total['CPU retry']} | "
           f"CUDA pending {total['CUDA pending']} | verified {total['verified']}")
     print('Preview only. No settings, claims or jobs changed.')

@@ -719,8 +719,11 @@ def checked_result(current, name, step, key, *, sweep_fits=None, measurements=No
         P.model_sweep._check(result, task, key, sweep_fits[key])
         if measurements is None:
             from experiments.papers.sweep_measurements import Measurements
-            measurements = Measurements(current.root, task, current.settings(False), sweep_fits)
-        measurements.check(result)
+            one = Measurements(current.root, task, current.settings(False), sweep_fits)
+            one.check(result)
+            one.finish()
+        else:
+            measurements.check(result)
     else:
         result = current.read_result(path, name, step, key)
     skipped = result.get('skipped') or result.get('result_status') == 'skipped'
@@ -870,7 +873,7 @@ def _report(current, verify, errors):
                 elif status not in STATUSES:
                     errors.append(f'{name} {title} {key} unknown unit status')
             if measurements is not None:
-                for key, why in measurements.conflicts.items():
+                for key, why in measurements.report_conflicts().items():
                     record = (name, title, key)
                     if record in verified:
                         verified.remove(record)

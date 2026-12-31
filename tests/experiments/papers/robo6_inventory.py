@@ -110,6 +110,54 @@ def declaration(task, requests, cases, keys, requested):
     return dict(views=views, cases=cases, requested=requested, fit_keys_sha256=fit_digest(keys))
 
 
+def split_fits(fits):
+    groups = {}
+    for key, spec in fits.items():
+        fold = identity(spec["comparison"]["membership"])
+        groups.setdefault(fold, {})[key] = spec
+    return groups
+
+
+def feature_order(views, key, spec, data):
+    """Return the ordered features of each input in one checked fit, including additions."""
+    from . import robo6_sweep as adapter, sweep_inventory, sweep_pairs
+
+    fold = identity(spec["comparison"]["membership"])
+    order = {}
+
+    def check(view, names, units):
+        item = views[view]
+        if (len(names) != item["width"] or len(units) != len(names)
+                or len(set(names)) != len(names)):
+            raise ValueError(f"Check fitted width for {item['name']} in {fold}")
+        order[view] = identity([names, units])
+
+    view = sweep_inventory.view_id(spec)
+    if (identity(data["split"]) != fold or data["view"] != spec["view"]
+            or data["features"] != len(data["feature_names"])
+            or ("augmentation" in data) != sweep_pairs.augmented(spec)):
+        raise ValueError(f"Changed RoBo6 feature membership or role for {key}")
+    if "augmentation" not in data:
+        check(view, data["feature_names"], data["feature_units"])
+        return order
+    added = data["augmentation"]
+    check(view, added["original_names"], added["original_units"])
+    offer, = spec["configuration"]["augmentation"]["donors"]
+    donor = added["donor"]
+    if "features" in offer["view"]:
+        if donor["feature_names"] != ["support." + n for n in offer["view"]["features"]]:
+            raise ValueError(f"Changed RoBo6 support measurements for {key}")
+    else:
+        source = input_id(adapter.requested_view(offer["view"]))
+        check(source, donor["feature_names"], donor["feature_units"])
+    indices = added["selected_indices"]
+    for field in ("names", "units"):
+        combined = added["original_" + field] + [donor["feature_" + field][i] for i in indices]
+        if combined != data["feature_" + field]:
+            raise ValueError(f"Changed RoBo6 combined feature order for {key}")
+    return order
+
+
 def verify_fold_inputs(task, records, fits, read_features):
     """Check each independent declaration against verified feature evidence.
 
@@ -117,12 +165,9 @@ def verify_fold_inputs(task, records, fits, read_features):
     training rank or selected features in each fold. The fit reader validates
     each attempt first. This check compares across fits, without using scores.
     """
-    from . import robo6_sweep as adapter, sweep_inventory, sweep_pairs
+    from . import sweep_inventory
 
-    groups = {}
-    for key, spec in fits.items():
-        fold = identity(spec["comparison"]["membership"])
-        groups.setdefault(fold, {})[key] = spec
+    groups = split_fits(fits)
     if not groups or groups.keys() != records.keys():
         raise ValueError("Missing or unexpected RoBo6 fold declaration")
     verified = {}
@@ -133,44 +178,13 @@ def verify_fold_inputs(task, records, fits, read_features):
         deferred, _, waiting = coverage.get(task, ([], [], False))
         if deferred or waiting:
             raise ValueError("Unresolved RoBo6 fold comparisons")
-        links = sweep_pairs.pairs(plan)
         order = {}
-
-        def check(view, names, units):
-            item = record["views"][view]
-            if (len(names) != item["width"] or len(units) != len(names)
-                    or len(set(names)) != len(names)):
-                raise ValueError(f"Check fitted width for {item['name']} in {fold}")
-            digest = identity([names, units])
-            if order.setdefault(view, digest) != digest:
-                raise ValueError(f"Changed feature order or units for {item['name']} in {fold}")
-
         for key, spec in plan.items():
             if spec["comparison"].get("source_only"):
                 continue
-            data = read_features(key)
-            view = sweep_inventory.view_id(spec)
-            if (identity(data["split"]) != fold or data["view"] != spec["view"]
-                    or data["features"] != len(data["feature_names"])
-                    or ("augmentation" in data) != (key in links)):
-                raise ValueError(f"Changed RoBo6 feature membership or role for {key}")
-            if key not in links:
-                check(view, data["feature_names"], data["feature_units"])
-                continue
-            added = data["augmentation"]
-            check(view, added["original_names"], added["original_units"])
-            offer, = spec["configuration"]["augmentation"]["donors"]
-            donor = added["donor"]
-            if "features" in offer["view"]:
-                if donor["feature_names"] != ["support." + n for n in offer["view"]["features"]]:
-                    raise ValueError(f"Changed RoBo6 support measurements for {key}")
-            else:
-                source = input_id(adapter.requested_view(offer["view"]))
-                check(source, donor["feature_names"], donor["feature_units"])
-            indices = added["selected_indices"]
-            for field in ("names", "units"):
-                combined = added["original_" + field] + [donor["feature_" + field][i] for i in indices]
-                if combined != data["feature_" + field]:
-                    raise ValueError(f"Changed RoBo6 combined feature order for {key}")
+            for view, digest in feature_order(record["views"], key, spec, read_features(key)).items():
+                if order.setdefault(view, digest) != digest:
+                    name = record["views"][view]["name"]
+                    raise ValueError(f"Changed feature order or units for {name} in {fold}")
         verified[fold] = dict(standalone=counts[0], whole_additions=counts[1], order=order)
     return verified

@@ -202,7 +202,9 @@ def validate(data, task, key, settings, *, root=None):
     _check(data, task, key, fits[key])
     if root is not None:
         from .sweep_measurements import Measurements
-        Measurements(root, task, settings, fits).check(data)
+        measurements = Measurements(root, task, settings, fits)
+        measurements.check(data)
+        measurements.finish()
 
 
 def comparison(root, task, settings):
@@ -224,10 +226,11 @@ def comparison(root, task, settings):
         except (OSError, ValueError, OverflowError, RecursionError) as exc:
             item.update(status='invalid', error=str(exc))
         records.append(item)
-    if measurements.conflicts:
+    conflicts = measurements.report_conflicts()
+    if conflicts:
         for item in records:
-            error = measurements.conflicts.get(item['unit'])
-            if error:
+            error = conflicts.get(item['unit'])
+            if error and item['status'] == 'ok':
                 item.update(status='invalid', heldout_score=None, seconds=None, error=error)
     return records
 
