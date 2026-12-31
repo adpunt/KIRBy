@@ -152,7 +152,8 @@ def live_counts(root):
                 state = fit['status']
                 check.require(state in ('ok', 'pending', 'running', 'skipped', 'failed'),
                               f'Check {task} fit status {state}')
-                timed = state == 'failed' and (fit.get('fit_limit_reached') or fit.get('rc') == 124)
+                # Exit 124 also occurs when a program stops early. Only the fit timer records this limit.
+                timed = state == 'failed' and bool(fit.get('fit_limit_reached'))
                 counts['timed' if timed else state] += 1
         lines.append(f"{task} | {sum(counts.values())} planned | {counts['pending']} pending | "
                      f"{counts['running']} recorded running | {counts['ok']} recorded complete | "

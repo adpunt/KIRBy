@@ -145,7 +145,7 @@ def test_preview_reports_actual_fit_counts_without_counting_other_work(preview, 
         preview.live_counts(tmp_path)
     work = dict(a=dict(status='pending'), b=dict(status='running'), c=dict(status='ok'),
                 d=dict(status='failed', rc=1), e=dict(status='failed', rc=124),
-                f=dict(status='failed', fit_limit_reached=True), g=dict(status='skipped'))
+                f=dict(status='failed', rc=124, fit_limit_reached=10800), g=dict(status='skipped'))
     doc['rows']['sweep:ucr_crop'] = dict(kind='model_sweep', dataset='ucr_crop',
                                          stages=[dict(name='model_sweep', units=work)])
     plan.write_text(json.dumps(doc))
@@ -153,7 +153,7 @@ def test_preview_reports_actual_fit_counts_without_counting_other_work(preview, 
     lines = capsys.readouterr().out.splitlines()
     assert lines == ['December ledger | initial sweeps closed',
                      'ucr_crop | 7 planned | 1 pending | 1 recorded running | 1 recorded complete | '
-                     '1 failed | 2 timed out | 1 skipped']
+                     '2 failed | 1 timed out | 1 skipped']
     assert json.loads(plan.read_text()) == doc and json.loads(settings.read_text()) == cfg
 
 
