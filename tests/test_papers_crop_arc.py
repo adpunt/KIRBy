@@ -188,3 +188,84 @@ python3() {
     assert result.returncode == status
     assert (tmp_path / 'calls').read_text().splitlines() == ['-BuP first.py previous']
     assert not (tmp_path / 'passed').exists()
+
+
+@pytest.fixture
+def ordinary(monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE.parents[1]))
+    from PAPERS_LEDGER_REVIEW.crop_arc import ordinary as app
+
+    monkeypatch.setenv('SLURM_JOB_ID', '12345')
+    monkeypatch.setattr(app.ledger, 'CURRENT_PAPERS_FILE', None)
+    monkeypatch.setattr(app.worker, 'main', lambda *_: pytest.fail('Unexpected worker'))
+    return app
+
+
+def test_private_worker_uses_the_measured_memory_and_exact_first_fit(ordinary, monkeypatch, tmp_path):
+    import os
+
+    memory = 16.0
+    monkeypatch.setenv('KIRBY_JOB_MEMORY_GB', '99')
+    root = tmp_path / 'ordinary'
+    root.mkdir()
+    calls = []
+
+    def one(args):
+        calls.append(args)
+        assert os.environ['KIRBY_JOB_MEMORY_GB'] == '16.0'
+        print('papers worker arc:12345:node:91 on node  run private  mem 16.0 GB  next dataset with work')
+
+    monkeypatch.setattr(ordinary.worker, 'main', one)
+    with pytest.raises(ValueError, match='private ledger'):
+        ordinary.run_fit(tmp_path, tmp_path, '12345', memory)
+    ordinary.run_fit(tmp_path, root, '12345', memory)
+    with pytest.raises(ValueError, match='private ledger'):
+        ordinary.run_fit(tmp_path, root, '12345', memory)
+    assert calls == [['--run', str(root), '--dataset', 'sweep:ucr_crop', '--unit', ordinary.check.UNIT,
+                      '--stage', 'model_sweep', '--max-units', '1', '--no-sync',
+                      '--mem-gb', '16.0', '--unit-timeout', '240']]
+
+
+@pytest.mark.parametrize('interrupted', [True, False])
+def test_repeat_checks_the_first_job_even_after_interrupted_readback(ordinary, monkeypatch, tmp_path, interrupted):
+    source = tmp_path / 'prior'
+    (source / 'single').mkdir(parents=True)
+    fits = []
+    verified = []
+    spec = {'fit_limit_seconds': 10800}
+    monkeypatch.setattr(ordinary.check, 'prepare', lambda work: spec)
+    monkeypatch.setattr(ordinary.check, 'compare', lambda path: None)
+    monkeypatch.setattr(ordinary.first, 'evidence', lambda *_: ({}, []))
+    monkeypatch.setattr(ordinary.ledger, 'read_settings', lambda *_: {})
+    monkeypatch.setattr(ordinary.sweep, 'units', lambda *_: {ordinary.check.UNIT: spec})
+    monkeypatch.setattr(ordinary, 'prepare', lambda work, _: work / 'ordinary')
+    monkeypatch.setattr(ordinary, 'run_fit', lambda *args: fits.append(args))
+
+    def verify(work, request, job, memory, saved):
+        assert saved == source and request == spec
+        verified.append((work, job, memory))
+        if interrupted and len(verified) == 1:
+            raise ValueError('Interrupted check')
+        return dict(correct=1046, seconds=25.84)
+
+    monkeypatch.setattr(ordinary, 'verify', verify)
+    if interrupted:
+        with pytest.raises(ValueError, match='Interrupted check'):
+            ordinary.check_once(source, tmp_path, 16.0)
+        assert not (tmp_path / 'passed.json').exists()
+    else:
+        ordinary.check_once(source, tmp_path, 16.0)
+    monkeypatch.setenv('SLURM_JOB_ID', '23456')
+    ordinary.check_once(source, tmp_path, 64.0)
+    assert len(fits) == 1
+    assert verified == [(fits[0][0], '12345', 16.0)] * 2
+    assert (tmp_path / 'passed.json').is_file()
+
+
+@pytest.mark.parametrize('name', ['../fit.prior', 'other', '/fit.prior'])
+def test_reject_ordinary_fit_outside_private_folder(ordinary, tmp_path, name):
+    import json
+
+    (tmp_path / 'started.json').write_text(json.dumps(dict(folder=name, job='1', memory=16.0)))
+    with pytest.raises(ValueError, match='directory'):
+        ordinary.check_once(tmp_path / 'source', tmp_path, 16.0)

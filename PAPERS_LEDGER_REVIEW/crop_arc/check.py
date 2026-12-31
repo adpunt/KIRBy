@@ -87,21 +87,22 @@ def run_check(work, spec, job, memory):
     print(headers[0])
 
 
-def read_saved(work, spec, job, memory):
+def read_saved(work, spec, job, memory, *, ordinary=False):
     import numpy as np
     from experiments.papers import audit, crop_data, crop_evidence, crop_fit, ledger, model_sweep as sweep
 
-    target = work / 'single'
+    target = work / ('ordinary' if ordinary else 'single')
+    key = UNIT if ordinary else PRIVATE
     require(audit.run(target, verify=True) == 0, 'The saved fit failed its audit')
     output = io.StringIO()
     with redirect_stdout(output):
         ledger.main(['--run', str(target), 'sweep-report', TASK])
     report = json.loads(output.getvalue())
     require(report['status'] == report['ledger_status'] == 'ok'
-            and report['unit'] == PRIVATE and report['review_id'] is None,
+            and report['unit'] == key and report['review_id'] is None,
             'Check the private worker result and ledger status')
-    path = sweep.result_file(target, TASK, PRIVATE)
-    sweep.validate(json.loads(path.read_bytes()), TASK, PRIVATE, ledger.read_settings(target))
+    path = sweep.result_file(target, TASK, key)
+    sweep.validate(json.loads(path.read_bytes()), TASK, key, ledger.read_settings(target))
     data = crop_data.load_training()
     observed, meta, score = crop_evidence._read_result(path, data)
     env = meta['runtime']['environment']
@@ -118,7 +119,8 @@ def read_saved(work, spec, job, memory):
                 and meta['evidence_sha256'] == crop_fit.evidence_digests(arrays),
                 'Check the order and saved inputs')
     return dict(job=job, memory_gib=memory, correct=meta['correct'], seconds=report['seconds'],
-                peak_rss_bytes=meta['peak_rss_bytes'], unit=UNIT, diagnostic=PRIVATE, report=report)
+                peak_rss_bytes=meta['peak_rss_bytes'], unit=UNIT, diagnostic=None if ordinary else PRIVATE,
+                report=report)
 
 
 # Training-only diagnostic with two trees, checked on the Mac with scikit-learn 1.7.2.

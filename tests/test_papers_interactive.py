@@ -56,6 +56,18 @@ SMALL = ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
          'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
 
 
+def test_small_crop_allocation_is_specific_to_the_sequence_check(source, monkeypatch):
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL)
+    assert app.allocation(source, crop_task='ucr_crop') == 16
+    for options in (dict(crop_task='ucr_crop_tabular'), dict(crop_task='ucr_crop', group_check=True),
+                    dict(crop_task='ucr_crop', c01_task='cdr_flexibility_l3')):
+        with pytest.raises(ValueError, match='smaller Crop allocation'):
+            app.allocation(source, **options)
+    monkeypatch.setenv('SLURM_CPUS_PER_TASK', '3')
+    with pytest.raises(ValueError, match='need 4 CPUs and 16G'):
+        app.allocation(source, crop_task='ucr_crop')
+
+
 def test_small_c01_allocation_is_only_for_the_l3_example(source, monkeypatch):
     monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL)
     task = 'cdr_flexibility_l3'
@@ -79,6 +91,8 @@ def test_c01_small_session_requires_confirmed_resources(source, monkeypatch, cha
     monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL.replace(*change))
     with pytest.raises(ValueError, match='allocation'):
         app.allocation(source, c01_task='cdr_flexibility_l3')
+    with pytest.raises(ValueError, match='allocation'):
+        app.allocation(source, crop_task='ucr_crop')
     assert not list(source.parent.glob('check_early_*'))
 
 
