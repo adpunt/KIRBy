@@ -482,6 +482,67 @@ def test_previous_revision_cannot_enable_c01_while_jobs_are_active(shell, monkey
     assert all('--apply' not in args for args in shell)
 
 
+def test_three_private_checks_need_one_interactive_session_and_no_approval_id(shell, monkeypatch):
+    with pytest.raises(ValueError, match='cpus-per-task=4 --mem=16G'):
+        arc.main(['checks'])
+    session(monkeypatch)
+    with pytest.raises(SystemExit):
+        arc.main(['checks', 'a' * 20])
+    assert not shell and not list(arc.RUN.parent.glob('papers_checks.*'))
+
+
+@pytest.mark.parametrize('problem', [None, 'crop-check', 'c01-check', 'scores', 'missing', 'stop', 'updated'])
+def test_combined_checks_keep_reports_and_never_apply(shell, monkeypatch, capsys, problem):
+    session(monkeypatch)
+    calls = []
+    previews = []
+    token = 'd' * 64
+    saved = {
+        'crop-check': 'December ledger | initial sweeps closed\nucr_crop | 0 planned\nCrop | job 321 | 16 GiB',
+        'c01-check': 'Private C01 | /private/example\nPrivate C01 | lightgbm, xgboost | 6 views | 5 folds',
+        'scores': 'Pruned | 75 verified\noriginal | 20 won\nScores and matched times | /private/scores',
+    }
+    def reader(args, *, stdout, stderr):
+        action = args[-1]
+        assert args == [arc.sys.executable, '-Bu', str(arc.HERE), action]
+        assert stderr == subprocess.STDOUT and action in saved
+        calls.append(action)
+        if problem == action:
+            print('ValueError: incomplete check', file=stdout)
+            if action == 'c01-check':
+                print(arc.command('c01-check', token), file=stdout)
+            return subprocess.CompletedProcess(args, 1)
+        print(saved[action].splitlines()[0] if problem == 'missing' and action == 'c01-check'
+              else saved[action], file=stdout)
+        print('Full diagnostic only', file=stdout)
+        if action == 'scores' and problem == 'updated':
+            monkeypatch.setattr(arc, 'revision', lambda: arc.CROP_CHECK)
+        return subprocess.CompletedProcess(args, -2 if problem == 'stop' else 0)
+
+    monkeypatch.setattr(arc.subprocess, 'run', reader)
+    monkeypatch.setattr(arc, 'crop_request', lambda head: previews.append(head))
+    if problem:
+        with pytest.raises(ValueError, match='Check |interrupted|changed'):
+            arc.main(['checks'])
+    else:
+        arc.main(['checks'])
+    assert not shell and previews == ([] if problem else [arc.OLD])
+    assert calls == (['crop-check'] if problem == 'stop' else list(saved))
+    folder, = arc.RUN.parent.glob('papers_checks.*')
+    assert {p.name for p in folder.iterdir()} == {a + '.log' for a in calls}
+    out = capsys.readouterr().out
+    assert 'Full diagnostic only' not in out and 'Private C01 | /private/example' not in out
+    if problem != 'stop':
+        assert 'Checking Pruned' in out
+    if problem == 'c01-check':
+        assert arc.command('c01-check', token) in out
+    if problem == 'missing':
+        assert 'C01 on CDR L3 needs checking' in out
+    if not problem:
+        assert 'Crop | job 321' in out and '6 views | 5 folds' in out and '75 verified' in out
+        assert 'initial sweeps closed' in out and '0 planned' in out
+
+
 def test_saved_scores_require_an_interactive_session_and_a_private_copy(shell, monkeypatch):
     copies = []
     folder = arc.RUN.parent / ('preview_' + arc.SCORES)
@@ -663,7 +724,9 @@ def test_default_status_distinguishes_a_private_fit_from_production(crop_counts,
     arc.main([])
     out = capsys.readouterr().out
     assert '0 fits in the December ledger' in out
-    assert arc.command('crop-check') in out.splitlines()
+    assert arc.command('checks') in out.splitlines()
+    assert arc.CROP_SESSION in out.splitlines()
+    assert not any(arc.command(action) in out for action in ('scores', 'crop-check', 'c01-check'))
     proof.parent.mkdir()
     proof.write_text('{}')
     arc.main([])
@@ -672,6 +735,19 @@ def test_default_status_distinguishes_a_private_fit_from_production(crop_counts,
     assert arc.command('crop') in out.splitlines()
     assert 'crop-install' not in out and 'crop-check' not in out
     assert len(calls) == 2 and all('--status' in c for c in calls)
+
+
+def test_old_worker_keeps_the_pauses_and_offers_one_session(crop_counts, capsys, monkeypatch):
+    write, _, calls = crop_counts
+    settings = write()
+    settings['paused_search_tasks'] = list(arc.GINKGO)
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+    monkeypatch.setattr(arc, 'recorded_progress', lambda cfg: True)
+    arc.main([])
+    out = capsys.readouterr().out
+    assert 'Keep all four Ginkgo' in out and out.count(arc.command('checks')) == 1
+    assert not any(arc.command(a) in out for a in ('scores', 'groups', 'crop-check', 'c01-check', 'install'))
+    assert len(calls) == 1 and '--status' in calls[0]
 
 
 def test_crop_status_does_not_offer_an_earlier_installation_over_the_checked_fit(crop_counts, monkeypatch, capsys):

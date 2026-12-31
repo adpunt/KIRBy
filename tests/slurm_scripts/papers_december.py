@@ -13,6 +13,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 
 HOME = Path('/data/stat-ecr/scat9264')
 REPO = HOME / 'KIRBy'
@@ -353,8 +354,7 @@ def recorded_progress(cfg):
         print('Pruned counts unavailable | check the saved plan and settings')
         return
     print(*lines, sep='\n')
-    print('To check saved scores and budget times in a free interactive session')
-    print(command('scores'))
+    return True
 
 
 def interactive(session=SESSION):
@@ -589,7 +589,7 @@ def _crop_files(folder, version=CROP_CHECK):
             raise ValueError(f'Check the private Crop file {name}. No fit started.')
 
 
-def crop_advice(head, cfg):
+def crop_advice(head, cfg, *, together=False):
     """Show the next check for Crop. A private fit never counts towards the live sweep."""
     step, task = 'model_sweep', 'ucr_crop'
     if step not in cfg and step not in cfg.get('open', {}):
@@ -617,6 +617,12 @@ def crop_advice(head, cfg):
             if has_proof:
                 print('Check the saved ARC result in an interactive session before opening Crop')
                 print(command('crop'))
+            elif together:
+                print('Check Crop, C01 and Pruned scores together in one fresh four-hour ARC session')
+                print('From ARC login, if needed')
+                print(CROP_SESSION)
+                print('Inside the session')
+                print(command('checks'))
             else:
                 print('Check one private Crop fit in a fresh four-hour ARC session with 4 CPUs and 16G')
                 print(command('crop-check'))
@@ -755,10 +761,61 @@ def check_c01(head, token):
         print(command())
 
 
+def private_checks(head):
+    """One interactive session, three independent checks, then a read-only preview."""
+    interactive(CROP_SESSION)
+    folder = Path(tempfile.mkdtemp(prefix='papers_checks.', dir=RUN.parent))
+    print('Private reports |', folder, flush=True)
+    failed = []
+    for action, title, marker, lines in (
+        ('crop-check', 'Crop', 'Crop | job ', ('December ledger |', 'ucr_crop |', 'Crop | job ')),
+        ('c01-check', 'C01 on CDR L3', 'Private C01 | ', ('Private C01 | ',)),
+        ('scores', 'Pruned', 'Pruned | ', ('Pruned | ', 'original | ', 'capped | ', 'uncapped | ',
+                                          'all methods together | ', 'Scores and matched times | ')),
+    ):
+        # Each reader verifies the allocation, original files and private checkout
+        # again. No preview IDs, automatic retries or live actions are passed on.
+        path = folder / (action + '.log')
+        print('Checking', title, flush=True)
+        with path.open('x') as log:
+            result = subprocess.run([sys.executable, '-Bu', str(HERE), action],
+                                    stdout=log, stderr=subprocess.STDOUT)
+        output = path.read_text(errors='replace').splitlines()
+        if result.returncode < 0 or result.returncode in (130, 143):
+            raise ValueError(f'{title} interrupted. Check {path} before continuing.')
+        if action == 'c01-check':
+            # The directory is printed before the first view is fitted.
+            output = [s for s in output if not s.startswith(marker) or s.endswith(' views | 5 folds')]
+        if result.returncode or not any(s.startswith(marker) for s in output):
+            failed.append(title)
+            reason = next((s for s in reversed(output)
+                           if s.startswith(('ValueError:', 'Check ', 'RuntimeError:', 'ImportError:',
+                                            'ModuleNotFoundError:', 'FileNotFoundError:'))), '')
+            print(f'{title} needs checking | {path}', flush=True)
+            if reason:
+                print(reason[:240], flush=True)
+            if action == 'c01-check':
+                resume = [s for s in output if re.fullmatch(
+                    re.escape(command('c01-check')) + r' [0-9a-f]{64}', s)]
+                if len(resume) == 1:
+                    print('After reviewing the C01 timeout, resume only with')
+                    print(resume[0], flush=True)
+            continue
+        for line in output:
+            if line.startswith(lines) or ' further finishes during verification.' in line:
+                print(line, flush=True)
+    if failed:
+        raise ValueError('Check ' + ', '.join(failed) + '. No settings changed or jobs submitted.')
+    if revision() != head:
+        raise ValueError('The checkout changed during the checks. Read the reports before continuing.')
+    print('Private checks passed. No settings changed or jobs submitted.', flush=True)
+    crop_request(head)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
-                   choices=['status', 'details', 'scores', 'searches', 'queue', 'install', 'review',
+                   choices=['status', 'details', 'checks', 'scores', 'searches', 'queue', 'install', 'review',
                             'retries', 'c04', 'c01-check', 'c01', 'groups',
                             'crop-status', 'crop-check', 'crop', 'crop-install', 'beans-check'])
     p.add_argument('id', nargs='?')
@@ -788,6 +845,8 @@ def main(argv=None):
         group_check(head, a.id)
     elif a.action == 'details':
         details()
+    elif a.action == 'checks':
+        private_checks(head)
     elif a.action == 'scores':
         check_scores()
     elif a.action == 'c01-check':
@@ -810,21 +869,30 @@ def main(argv=None):
             except subprocess.CalledProcessError:
                 print('The detailed check stopped. To repeat it use', command('details'))
         cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
-        recorded_progress(cfg)
+        counted = recorded_progress(cfg)
         chromosome_inputs(cfg)
         print('To repeat this check at any time')
         print(command())
+        c01_pending = 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True
+        together = (c01_pending and cfg.get('model_sweep') == {}
+                    and cfg.get('open', {}).get('model_sweep') is False
+                    and not (RUN.parent / ('checked_crop_' + CROP_CHECK) / 'passed.json').is_file())
         if not cfg['searches']['pruned'].get('augmentation'):
             searches()
         else:
             queue_advice(message, head)
-            if head not in CHECKED_WORKERS or ginkgo_tasks(paused=True):
+            if head not in CHECKED_WORKERS and set(ginkgo_tasks(paused=True)) == set(GINKGO):
+                print('Keep all four Ginkgo tasks paused until the updated worker checks the group splits.')
+            elif head not in CHECKED_WORKERS or ginkgo_tasks(paused=True):
                 print('Check capped and uncapped failures in a free ARC interactive allocation')
                 print(command('groups'))
-        if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
+        if counted and not together:
+            print('To check saved scores and budget times in a free interactive session')
+            print(command('scores'))
+        if c01_pending and not together:
             print('Check C01 on CDR L3 in a free ARC interactive session with at least 4 CPUs and 16G')
             print(command('c01-check'))
-        first_crop = crop_advice(head, cfg)
+        first_crop = crop_advice(head, cfg, together=together)
         if head not in CHECKED_WORKERS:
             if idle(message) and first_crop:
                 print('The Crop check above also checks the worker fixes for the earlier searches.')
