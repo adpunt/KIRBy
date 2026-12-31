@@ -111,6 +111,25 @@ On [all five training splits](file:///Volumes/seagate/papers_ledger_20261216/led
 
 [117 local tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx346g.log). The coverage report accepts the ledger directory with `--run`. Add `--details` for individual keys, reasons, validation scores and times. The input check reads the training archive independently. The first ordinary check can proceed separately. Neither reader changes the live plan.
 
+### Which additional sequence comparisons are compatible?
+
+**31 December · [Mac check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx358c.log).** All 660 Full requests kept their original keys. The two other registered settings and 68 further settings allow 6,900 more standalone fits under the same proposal. Keep the settings from F41 and published comparisons separate. These counts give no permission to run an additional fit.
+
+Each line counts fits across all 22 fully specified sequence inputs and the five proposed splits within `Crop_TRAIN.txt`. Each addition needs its own compatible starting fit on that split. Time for each set of fits remains unmeasured.
+
+| Downstream models and settings | Compatible standalone fits | Incompatible standalone fits | Additions awaiting a starting fit |
+|---|---:|---:|---:|
+| Six Full defaults | 660 | 0 | 330 |
+| Other registered settings, `quant_383` and `gru_70` | 220 | 0 | 110 |
+| 68 further settings | 6,680 | 800 | 3,110 |
+| 616 alternatives from the F41 settings table, counted separately | 67,760 | 0 | 33,880 |
+
+Nine classifiers accept one trajectory only. Keep their 400 compatible standalone fits. A second trajectory is incompatible. The BreizhCrops LSTM and StarRNN lose all variation on one trajectory. OmniScaleCNN would create an empty convolution above 35 trajectories. The [review](crop_arc/research.py) checked the width after each possible addition and verified all proposed standalone keys against the independent inventory. No starting view was selected.
+
+The [complete list](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/gx358c.json) gives each setting, compatible inputs, reasons for exclusions and alternative starting views. The list also records 53 settings for published splits only. Two classifiers and 84 input definitions have open settings. Keep converted inputs, conditional additions and research comparisons separate from the first raw QUANT check. Compatibility does not establish that the package, memory or run time on ARC is sufficient.
+
+[58 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx358e.log). No models were fitted in this review. No ledger or job changed.
+
 ### Files required by the Crop worker
 
 **31 December · private Mac ledger.** The proposed [worker check](../tests/experiments/papers/sweep_resources.py) looks for the required packages and verifies the encoder source files before taking a fit and again before starting it. This change has not been installed on ARC. The first raw QUANT fit uses no encoder source files.
