@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Larger training winners and held-out scores
+
+A2 and G in progress. The [October comparison](../PAPERS_LEDGER_REVIEW/budgets.md#did-larger-requests-improve-held-out-predictions) at `7bd9689e` checks the two sets of fits separately. [All 13 source files matched](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/oc356.log). Of 13 wins above 2,000 across models, eight improved on held-out samples at the requested budgets. Seven had matching first and second hybrids and four improved. The two comparisons disagreed on LogD fold 1. The [173 Mac tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx357b.log) include changing a held-out score without changing the winner. No new fit or setting. Each selected task still needs a check on the current training samples.
+
 ## 31 December 2026 · One ARC session for Crop, C01 and saved scores
 
 A2 and G in progress. In [one private Mac ledger](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx353b.log), the ARC code at `1e8bd145` rejected the ledger with one Crop fit. The proposed `86bad413` verified the fit, leaving all 11 files untouched. Keep the active checkout unchanged. The [combined command](../PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together) checks the first ordinary Crop request, C01 on CDR L3 and the saved Pruned scores in separate copies. [212 local tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx353d.log), including independent failures and interruption. The printed commands match the guide and passed Bash syntax checks. ARC verification remains pending. No release, settings change or submission.
