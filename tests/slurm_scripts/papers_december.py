@@ -26,6 +26,8 @@ BEFORE_SERIAL_CHECK = 'f7c4936af48dba04d57957b40d79a90c07357daa'
 BEFORE_MEMORY_CHECK = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
 WORKER = 'c9547b2583a91ce9dcc743997d6ec72b9fd46394'
 C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
+CROP_CHECK = '86bad4130e2e4ee9937630d6a002ff457b9d6699'
+CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -214,11 +216,11 @@ def chromosome_inputs(cfg):
         print(f'{task} | original fold {fold} | {result}')
 
 
-def interactive():
+def interactive(session=SESSION):
     env = os.environ
     if (env.get('SLURM_CLUSTER_NAME') != 'arc' or env.get('SLURM_JOB_PARTITION') != 'interactive'
             or not env.get('SLURM_JOB_ID', '').isdigit()):
-        raise ValueError('Run inside an ARC interactive allocation. From ARC login use\n' + SESSION)
+        raise ValueError('Run inside an ARC interactive allocation. From ARC login use\n' + session)
 
 
 def idle(message):
@@ -426,6 +428,18 @@ def c01(*, apply=False):
         print(command('c01'))
 
 
+def check_crop():
+    """Test the ordinary request alongside the original 39 tasks, entirely in the private copy."""
+    interactive('srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash')
+    folder = private_copy(CROP_CHECK)
+    for name in ('check.py', 'first.py', 'ordinary.py', 'requests.json'):
+        path = folder / CROP_FILES / name
+        if (path.resolve() != path or not path.is_file()
+                or git('hash-object', '--no-filters', str(path)) != git('rev-parse', f'{CROP_CHECK}:{CROP_FILES / name}')):
+            raise ValueError(f'Check the private Crop file {name}. No fit started.')
+    run([*PY, str(CROP_FILES / 'ordinary.py'), CROP_CHECK], folder=folder, read_error=True)
+
+
 def check_c01(head, token):
     interactive()
     folder = private_copy(C01_CHECK)
@@ -452,7 +466,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
                    choices=['status', 'details', 'searches', 'queue', 'install', 'review',
-                            'retries', 'c04', 'c01-check', 'c01', 'groups'])
+                            'retries', 'c04', 'c01-check', 'c01', 'groups', 'crop-check'])
     p.add_argument('id', nargs='?')
     p.add_argument('--details', action='store_true', help='read individual job progress only')
     a = p.parse_args(argv)
@@ -481,6 +495,8 @@ def main(argv=None):
         details()
     elif a.action == 'c01-check':
         check_c01(head, a.id)
+    elif a.action == 'crop-check':
+        check_crop()
     elif a.action == 'searches':
         searches(a.id)
     elif a.action == 'status':
