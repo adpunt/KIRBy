@@ -103,29 +103,77 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
 
     tasks = master.read_tasks()
     summary = master.SUMMARY.read_text(encoding='utf-8')
-    date, folds = master.read_folds(tasks, summary)
-    verified = master._counts(folds)['verified']
+    base = master.read_folds(tasks, summary)
+    (date, folds), additions = master.later_scores(tasks, summary, base)
+    assert master._counts(base[1])['verified'] == 62
+    assert folds['nt_H3K27me3'][:2] == ('verified', 'failed')
+    assert folds['adme_hlm'] == ('verified',) * 5
+    assert folds['chembl_qsar_fxa'][:2] == ('verified', 'verified')
+    assert additions['Original']['chembl_qsar_fxa', 1] == {'svm': (2000,)}
+    assert additions['Original']['nt_H3K27me3', 0] == {'dnn': (500,)}
+    assert additions['Original']['chembl_qsar_mpro', 3] == {'lightgbm': (2000,)}
     assert master.main(['--topic', 'folds']) == 0
     report = capsys.readouterr().out
     methods = {}
-    for name in ('Original', 'Capped', 'Uncapped'):
+    for name, updates in additions.items():
         line, = re.findall(rf'^{name} +((?:\d+ +){{4}}\d+)$', report, re.M)
-        planned, complete, running, pending, failed = map(int, line.split())
-        assert planned == complete + running + pending + failed
+        planned, complete, verified, pending, failed = map(int, line.split())
+        assert planned >= complete + failed
+        assert pending == sum(v is None for v in updates.values())
+        assert complete == verified + pending == (62 if name == 'Original' else 0) + len(updates)
         assert planned == 5 * sum(name == 'Original' or bool(t['donors']) for t in tasks.values())
-        methods[name] = planned, complete
+        methods[name] = planned, complete, verified, pending, failed
+    planned, complete, verified, pending, failed = map(sum, zip(*methods.values()))
+    assert planned == 505 and complete == 75 and failed == 26
+    assert master._counts(folds)['verified'] == methods['Original'][2]
     assert master.main([]) == 0
     overview = capsys.readouterr().out
     assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
-    assert f'{sum(m[0] for m in methods.values())} Pruned searches' in overview
-    planned, complete = methods['Original']
-    assert f'{complete} of {planned} originals recorded complete' in overview
-    assert f'{verified} verified, {complete - verified} awaiting score checks' in overview
-    assert any(line.startswith('python3 -B ') and line.endswith(' --next groups')
+    assert f'{complete} of {planned} Pruned searches recorded complete' in overview
+    assert f'{verified} verified, {pending} awaiting score checks' in overview
+    assert '378 waiting jobs cover 336 ready' in overview
+    assert any(line.startswith('python3 -B ') and line.endswith(' --next')
                for line in overview.splitlines())
     assert master.main(['--folds', 'recorded']) == 0
     checks = capsys.readouterr().out
-    assert date in checks and 'Score checks ·' in checks and f'{complete} of {planned}' in checks
+    assert date in checks and 'Score checks ·' in checks
+    assert master.main(['--task', 'ddg_combined']) == 0
+    ddg = capsys.readouterr().out
+    for name in ('Capped', 'Uncapped'):
+        state = 'verified' if additions[name]['ddg_combined', 0] else 'recorded complete'
+        assert f'{name} fold 0 · {state}' in ddg
+
+
+def test_later_scores_reject_duplicates_impossible_or_stale_results():
+    tasks = master.read_tasks()
+    source = master.SUMMARY.read_text(encoding='utf-8')
+    base = master.read_folds(tasks, source)
+    first, = (s for s in source.splitlines() if s.startswith('| chembl_qsar_mpro | 2 | Original |'))
+    for left, right in [
+            (first, first + '\n' + first), (first, ''), ('| 2 | Original |', '| 0 | Original |'),
+            ('2026-12-29 21:19:24 |', '2026-01-01 00:00:00 |'),
+            ('53753.2 | rmse', '0 | rmse'), ('0.64289304 at 1000', 'NaN at 1000'),
+            ('0.64289304 at 1000', '0.64289304 at 5000'),
+            ('0.64289304 at 1000, rf 0.65597783 at 250', '0.64289304 at 1000'),
+            ('| nt_H3K27me3 | 1 | failed |', '| nt_H3K27me3 | 0 | failed |')]:
+        assert left in source
+        with pytest.raises(ValueError):
+            master.later_scores(tasks, source.replace(left, right, 1), base)
+
+
+def test_recent_wins_are_separate_from_timed_pairs(capsys):
+    assert master.main(['--c33']) == 0
+    current = capsys.readouterr().out
+    assert 'chembl_qsar_fxa 2/2' in current
+    assert 'verified for 10 of 39' in current
+    assert master.main(['--topic', 'budgets']) == 0
+    text = capsys.readouterr().out
+    assert '18 of 62 verified folds' in text
+    assert master.main(['--budget-times']) == 0
+    timing = capsys.readouterr().out
+    assert '29 Dec 2026' in timing and 'Awaiting comparable results on 23 tasks' in timing
+    assert master.main(['--intake', 'Crop']) == 0
+    assert '1,046 correct of 1,439 in 25.84 seconds' in ' '.join(capsys.readouterr().out.split())
 
 
 def test_waiting_jobs_and_ready_work_in_the_same_preview(capsys):

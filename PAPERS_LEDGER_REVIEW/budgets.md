@@ -10,6 +10,8 @@ For each selected task, schedule C33 with Pruned. The order within a task matter
 
 ### First recommendations for the 39 current tasks
 
+**31 December.** The [nine later original searches](../PAPERS_TONIGHT.md#later-pruned-scores) bring the verified total to 71 folds on 18 tasks. A request for 2,000 features won outright on 20 folds and tied on one. Factor Xa fold 1 and Mpro fold 3 supplied the new wins. Matched timing evidence still covers the 62 folds on 16 tasks below. The elapsed time of a whole attempt cannot measure the cost of a feature budget.
+
 [October](c33_choices.tsv) measured larger budgets on 13 tasks. [December](budget_outcomes.tsv) measured Pruned up to 2,000 on 16, including seven of those 13. Seventeen tasks have neither result yet. I recommend starting with the three tasks where requests over 2,000 beat the best smaller request on a majority of the October folds. This is a recommendation for the order of review. Every task remains in the report.
 
 The October comparison has 61 usable folds. Count a win only when the larger request beat every request up to 2,000 on that fold.

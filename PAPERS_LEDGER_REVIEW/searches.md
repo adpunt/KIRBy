@@ -4,7 +4,24 @@
 
 **Two different results matter.** The prediction tables need a hybrid chosen without using the test samples. The advice to users needs a fair measurement of how much time a shorter search saves and how much accuracy it gives up. Fast never has to choose the prediction result.
 
+## Nucleotide similarity searches
+
+**H3K27me3, outer fold 1.** The original search stopped on 30 December at 13:06:21 UTC after 51,581.4 seconds. Inner fold 3 could score neither selected view for similarity. The logged configuration requested ten features, performance weighting, DeepLIFT, a random forest internal evaluator and DNN.
+
+**Mac check of the six original vector tasks.** Using `1e8bd145`, the [check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc31a.log) reproduced the 5,000-sample selection with seed 42. The [allocation split](../src/kirby/hybrid.py) uses the first part of a grouped split within training. The similarity score predicts each label from neighbours outside its group. A part with just one chromosome has no such neighbours.
+
+Each line names a training split with one group in the part used for scoring views. The alternative keeps the same five parts and uses the first with at least two groups. Neither the inner validation samples nor the outer test samples enter this choice.
+
+| Task | Outer fold | Inner fold | Current validation samples | Next part, samples | Next part, groups |
+|---|---:|---:|---:|---:|---:|
+| H3K27me3 | 1 | 3 | 497 | 479 | 3 |
+| Promoter TATA | 2 | 3 | 482 | 429 | 2 |
+
+The other 148 inner training splits and all 30 outer training sets already had at least two groups in the first part. The TATA risk is local only. ARC input hashes still need comparison. No fitted result, split or live setting changed.
+
 ## Which Pruned scores are available before a fold finishes?
+
+**31 December, 00:52 UTC.** The [later scores](../PAPERS_TONIGHT.md#later-pruned-scores) add nine verified originals to the earlier 62. Caco-2 folds 0 and 1 and both DDG additions for fold 0 were recorded complete. Their score checks remain separate.
 
 **30 December · ARC at `1e8bd145`.** A missing original score in `ledger.py search-report` can mean a capped or uncapped search is still outstanding. The [score report](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/tests/slurm_scripts/papers_tonight.py) checks each saved method independently. Only a fold with all requested methods verified on the same inputs can supply a prediction.
 

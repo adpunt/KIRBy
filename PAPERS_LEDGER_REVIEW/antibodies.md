@@ -4,6 +4,10 @@
 
 ## Capped and uncapped searches on 30 December
 
+**31 December · ARC job 14441923.** [The private check](../PAPERS_ARC_NEXT.md#check-the-augmentation-split) on arc-c297 used reader `02a61936f120`, four allocated CPUs and 16 GiB. All nine failures with added features matched the group split error. HIC, colloidal stability and titer each had one capped and one uncapped failure. AC-SINS had two capped and one uncapped failure.
+
+No other augmentation failure or earlier review was found. Four of the nine searches can retry automatically once resumed. Five require a reviewed retry. Keep all four pauses while earlier workers are active. Recheck the new worker before any retry. ARC still used `1e8bd145` and the check left jobs and attempts unchanged.
+
 **All four pauses took effect.** The pause affects new searches only. The report covered 60 Pruned searches, including the originals. The ten earlier failures on HIC and AC-SINS remain part of the 16 original antibody failures. The other nine need their latest logs checked individually.
 
 | Ginkgo task | Completed | Pending | Failed | Of those, original | With added features |

@@ -246,6 +246,91 @@ def read_budgets(tasks, snapshot, path=BUDGETS, *, outcome_path=OUTCOMES):
     return winners
 
 
+def later_scores(tasks, summary, snapshot):
+    """Reconcile later finishes without treating recorded attempts as verified scores."""
+    from datetime import datetime
+
+    section = _section_text(summary, 'Later Pruned scores')
+    date, _, entries, _, other = section.split('\n\n')
+    end = datetime.fromisoformat(date.removeprefix('ARC · ').removesuffix(' UTC'))
+    with FOLDS.open(encoding='utf-8') as source:
+        start = datetime.fromisoformat(next(csv.DictReader(source, delimiter='\t'))['as_of_utc'])
+    data = entries.splitlines()
+    if data[0] != '| Task | Fold | Method | Finished UTC | Seconds | Metric | Score at requested features |':
+        raise ValueError('Check the later Pruned score headings')
+    methods = {'Original': {}, 'Capped': {}, 'Uncapped': {}}
+    metrics = {}
+    with BUDGETS.open(encoding='utf-8') as source:
+        for item in csv.DictReader(source, delimiter='\t'):
+            metrics[item['task']] = item['metric']
+    grid = (10, 25, 50, 100, 250, 500, 1000, 2000)
+    for line in data[2:]:
+        task, f, method, finish, elapsed, metric, reported = (
+            x.strip() for x in line.strip('|').split('|'))
+        fold, seconds = int(f), float(elapsed)
+        key = task, fold
+        if (task not in tasks or fold not in range(5) or method not in methods
+                or key in methods[method] or not start < datetime.fromisoformat(finish) <= end
+                or not math.isfinite(seconds) or seconds <= 0
+                or method != 'Original' and not tasks[task]['donors']
+                or method == 'Original' and snapshot[1][task][fold] == 'verified'
+                or metric not in ('rmse', 'mcc', 'auc', 'spearman')
+                or metrics.setdefault(task, metric) != metric):
+            raise ValueError(f'Check the later Pruned search for {task} fold {fold} {method}')
+        if reported == 'pending':
+            methods[method][key] = None
+            continue
+        values = {}
+        for entry in reported.split(', '):
+            model, raw, at, requested = entry.split()
+            budgets = tuple(map(int, requested.split('/')))
+            score = float(raw)
+            if (at != 'at' or model in values or not math.isfinite(score)
+                    or budgets != tuple(b for b in grid if b in budgets)
+                    or metric == 'rmse' and score < 0 or metric != 'rmse' and abs(score) > 1):
+                raise ValueError(f'Check the later Pruned score for {key} {model}')
+            values[model] = score, budgets
+        if values.keys() != set(tasks[task]['models']):
+            raise ValueError(f'Check the models on the later Pruned search for {key}')
+        choose = min if metric == 'rmse' else max
+        best = choose(score for score, _ in values.values())
+        methods[method][key] = {model: budgets for model, (score, budgets) in values.items()
+                                if score == best}
+
+    report = _section_text(summary, 'Where are all 195 folds?')
+    total = verified = planned = 0
+    for method, events in methods.items():
+        count = 5 * sum(method == 'Original' or bool(task['donors']) for task in tasks.values())
+        base = _counts(snapshot[1])['verified'] if method == 'Original' else 0
+        pending = sum(winner is None for winner in events.values())
+        complete = base + len(events)
+        line = f'| {method} | {count} | {complete} | {complete - pending} | {pending} | '
+        lines = [s for s in report.splitlines() if s.startswith(f'| {method} | ')]
+        if len(lines) != 1 or not lines[0].startswith(line):
+            raise ValueError(f'Check the later Pruned totals for {method}')
+        total += complete
+        planned += count
+        verified += complete - pending
+    overview = summary.split('\n\n', 2)[1]
+    if (f'{total} of {planned} Pruned searches recorded complete. '
+            f'{verified} verified, {total - verified} awaiting score checks.') not in overview:
+        raise ValueError('Check the later Pruned totals against the summary')
+    # Never present a stale running claim, timeout or inferred first attempt as current work.
+    states = {task: [s if s in ('failed', 'verified', 'views') else 'unknown' for s in folds]
+              for task, folds in snapshot[1].items()}
+    for (task, fold), score in methods['Original'].items():
+        states[task][fold] = 'recorded' if score is None else 'verified'
+    for line in other.splitlines()[2:]:
+        task, number, status = (x.strip() for x in line.strip('|').split('|'))
+        fold = int(number)
+        if (task not in tasks or fold not in range(5) or status not in ('failed', 'running')
+                or states[task][fold] != 'unknown'):
+            raise ValueError(f'Check the later Pruned status of {task} fold {number}')
+        states[task][fold] = status
+    current = date.removeprefix('ARC · '), {task: tuple(values) for task, values in states.items()}
+    return current, methods
+
+
 def read_times(tasks, path=TIMES):
     """Validate a saved comparison before showing it in the dated report."""
     fields = ('task model metric folds score_1000 score_2000 gain best_2000 tied_2000 '
@@ -444,7 +529,7 @@ def _c33_plan(item):
                                     'folds 0–2 only. No C33 result planned for folds 3 and 4.')
 
 
-def show_c33(tasks, snapshot, earlier, requested):
+def show_c33(tasks, snapshot, earlier, requested, *, outcomes):
     """Count comparisons once per named task, with no change to the saved plan."""
     if isinstance(requested, str):
         requested = [requested]
@@ -454,7 +539,6 @@ def show_c33(tasks, snapshot, earlier, requested):
         raise ValueError('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv')
     date, states = snapshot
     folds = read_budget_choices(earlier)
-    outcomes = read_outcomes(snapshot)
     print('C33 · proposed for selected datasets. No C33 search opened on ARC.')
     print('After all five Pruned folds on a task, C33 can run while other tasks continue.')
     print('Compare all eligible budgets by inner validation on the same training fold before prediction.')
@@ -678,7 +762,8 @@ def show_folds(snapshot, only=None, *, pretraining=False):
     label = 'Pretraining comparisons' if pretraining else 'Original Pruned'
     print(f'{label} · {when} · folds 0 to 4')
     if only:
-        print(FOLD_LABELS[only] + (' (by exclusion)' if only == 'first' else ''))
+        label = 'Failed original searches, check retry status on ARC' if only == 'failed' else FOLD_LABELS[only]
+        print(label + (' (by exclusion)' if only == 'first' else ''))
         if not any(only in folds for folds in records.values()):
             print('No folds in this category.')
             return
@@ -697,15 +782,21 @@ def show_folds(snapshot, only=None, *, pretraining=False):
             print('recorded = finished on ARC, score check pending')
         if _counts(records)['stopped']:
             print('stopped = worker interrupted while its allocation was still running')
-        print('first = ready for the first attempt (by exclusion) · retry = after a time limit')
-        print('views = waiting for FLAb · failed = no automatic retry')
+        if _counts(records)['unknown']:
+            print('unknown = no fresh individual status. Earlier first attempts were inferred by exclusion.')
+        else:
+            print('first = ready for the first attempt (by exclusion) · retry = after a time limit')
+        print('views = waiting for FLAb · failed = check retry status on ARC')
     print('Task'.ljust(27), ' '.join(f'{i:<8}' for i in range(5)).rstrip())
     for name, folds in records.items():
         print(name.ljust(27), ' '.join(f'{value:<8}' for value in folds).rstrip())
 
 
 def fold_descriptions(folds, *, inferred=True):
-    for flag, label in FOLD_LABELS.items():
+    labels = dict(FOLD_LABELS, unknown='No fresh individual status')
+    if 'unknown' in folds:
+        labels['failed'] = 'Failed, check retry status on ARC'
+    for flag, label in labels.items():
         indices = [str(i) for i, status in enumerate(folds) if status == flag]
         if indices:
             detail = 'fold ' if len(indices) == 1 else 'folds '
@@ -715,7 +806,7 @@ def fold_descriptions(folds, *, inferred=True):
 
 def task_folds(snapshot, name, *, pretraining=False):
     when, records = snapshot
-    print('Pretraining comparisons' if pretraining else 'Original Pruned · ' + when)
+    print(('Pretraining comparisons' if pretraining else 'Original Pruned') + ' · ' + when)
     for part in fold_descriptions(records[name], inferred=not pretraining):
         print('  ' + part)
 
@@ -744,12 +835,22 @@ def paper_summary(number, results):
     print('Use --result followed by the name for what still needs checking.')
 
 
-def task_summary(name, item, snapshot, pretraining, winners):
+def task_summary(name, item, snapshot, pretraining, winners, *, earlier=None, methods=None):
     print(f"{item['name']} · {name}")
     task_folds(snapshot, name)
+    if methods:
+        for method in ('Capped', 'Uncapped'):
+            for (task, fold), verified in methods[method].items():
+                if task == name:
+                    print(f'{method} fold {fold} · ' +
+                          ('verified' if verified else 'recorded complete, score check pending'))
     line = budget_line(winners, name)
     if line:
         print(textwrap.fill(line, width=88))
+    if earlier and 'unknown' in snapshot[1][name]:
+        print(f'Earlier original searches · {earlier[0]} · historical only')
+        for state in fold_descriptions(earlier[1][name]):
+            print('  ' + state)
     if item['pretraining'] == 'yes':
         task_folds(pretraining, name, pretraining=True)
     print('Models for the Full and Reduced comparisons  ' + ', '.join(item['models']))
@@ -839,7 +940,7 @@ def show_table(paragraph):
     """Keep the units and each option together when reading a comparison in Terminal."""
     headings, *entries = [[plain(p.strip()) for p in line.strip('|').split('|')]
                           for line in paragraph.splitlines()]
-    if headings in (['Pruned method', 'Planned', 'Recorded complete', 'Marked running', 'Pending', 'Failed'],
+    if headings in (['Pruned method', 'Planned', 'Recorded complete', 'Verified', 'Awaiting checks', 'Failed'],
                     ['Representation', 'Manhattan', 'Cosine', 'Minkowski p = 0.5'],
                     ['Importance method', 'Weighted RMSE', 'Change in RMSE']):
         values = [headings] + [v for v in entries
@@ -1205,16 +1306,22 @@ def main(argv=None):
         review = RESULTS.read_text(encoding='utf-8')
         results = table(review)
         tasks = read_tasks()
-        if args.c33 is not None:
-            show_c33(tasks, read_folds(tasks, summary), read_earlier(tasks), args.c33)
-            return 0
         if args.budget_winners:
             folds = read_budget_choices(read_earlier(tasks))
             show_budget_choices(tasks, folds, args.budget_winners)
             return 0
         budgets = args.budget_times or args.task or args.check or args.topic == 'budgets'
-        if args.folds or budgets:
+        if args.folds or budgets or args.c33 is not None or args.topic == 'folds':
             snapshot = read_folds(tasks, summary)
+            latest, methods = later_scores(tasks, summary, snapshot)
+            recent = {key: scores for key, scores in methods['Original'].items() if scores}
+        if args.c33 is not None:
+            outcomes = read_outcomes(snapshot)
+            for key, models in recent.items():
+                selected = set().union(*models.values())
+                outcomes[key] = ('win' if selected == {2000} else 'tie' if 2000 in selected else 'smaller', 'yes')
+            show_c33(tasks, latest, read_earlier(tasks), args.c33, outcomes=outcomes)
+            return 0
         if budgets:
             times = read_times(tasks)
             check_times(times, snapshot)
@@ -1233,8 +1340,10 @@ def main(argv=None):
                 return 0
             values = [value for value, _ in outcomes.values()]
             counts = outcome_text(values.count('win'), values.count('tie'), len(values))
-            if counts not in _section_text(summary, TOPICS['budgets']):
-                raise ValueError('Check the budget totals against the verified original folds')
+            winners.update(recent)
+            for result in (counts, budget_count(winners)):
+                if result not in _section_text(summary, TOPICS['budgets']):
+                    raise ValueError('Check the budget totals against the verified original folds')
         if args.folds == 'pretraining' or args.task or args.check:
             pretraining = read_pretraining(tasks, summary)
         if args.folds:
@@ -1245,8 +1354,11 @@ def main(argv=None):
                     for line in summary.split('\n\n', 2)[1].splitlines():
                         if line.startswith(('Saved plan ', 'Score checks ')):
                             print(re.sub(r' {2,}', ' · ', line))
-                    print('Earlier individual records follow.')
-                show_folds(snapshot, None if args.folds == 'all' else args.folds)
+                if args.folds in ('first', 'retry', 'stopped', 'running'):
+                    print('Historical list only. Use --next status for current ARC jobs.')
+                    show_folds(snapshot, args.folds)
+                else:
+                    show_folds(latest, None if args.folds == 'all' else args.folds)
             return 0
         if args.check:
             sys.path.insert(0, str(ROOT / 'tests'))
@@ -1267,8 +1379,7 @@ def main(argv=None):
             action, = [line.removeprefix('Next on ARC').strip() for line in report
                        if line.startswith('Next on ARC')]
             print('Next · ' + action)
-            option = '--next groups' if action.startswith('Use --next groups ') else '--next'
-            print(f'python3 -B {COPY or Path(__file__).resolve()} {option}')
+            print(f'python3 -B {COPY or Path(__file__).resolve()} --next')
             print('Options · --next live, --folds, --choices, --intake, --c33, --budget-times, '
                   '--budget-winners · ARC login command with --next')
             return 0
@@ -1285,13 +1396,14 @@ def main(argv=None):
         elif args.task:
             if args.task not in tasks:
                 parser.error('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv or --intake.')
-            task_summary(args.task, tasks[args.task], snapshot, pretraining, winners)
+            task_summary(args.task, tasks[args.task], latest, pretraining, winners,
+                         earlier=snapshot, methods=methods)
             for (task, fold), (result, detail) in outcomes.items():
                 if task == args.task and detail == 'pending':
                     label = {'win': '2,000 won', 'tie': '2,000 tied', 'smaller': 'A smaller budget won'}
                     print(f'Fold {fold} · {label[result]}. Individual model report pending.')
             if args.task in times:
-                print(f'Scores and times · --budget-times {args.task}')
+                print(f'Scores and times · {snapshot[0]} · --budget-times {args.task}')
         elif args.topic:
             print(TOPICS[args.topic])
             section(review if args.topic == 'distances' else summary, TOPICS[args.topic])
