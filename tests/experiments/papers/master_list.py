@@ -1030,7 +1030,7 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show aa337b9cc402:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show 054ce5b4b88e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),
