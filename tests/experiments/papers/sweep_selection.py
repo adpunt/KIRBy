@@ -7,7 +7,7 @@ single-view fits. The ledger never chooses settings from the scores.
 """
 import hashlib
 
-from experiments.papers import augmentation, model_sweep as sweep, plan
+from experiments.papers import augmentation, model_sweep as sweep, plan, sweep_pairs
 
 
 def _names(values, field):
@@ -25,13 +25,21 @@ def _settings(spec):
                         if k not in ('task', 'fit_limit_seconds', 'fold')})
 
 
-def proposal(task, step, records, settings):
+def proposal(task, step, records, settings, *, root=None):
     """Read a proposed selection. Leave both the plan and the original fits unchanged."""
     if settings.get('worker_smoke') or settings.get('paper3_smoke') or sweep.SMOKE in settings:
         raise ValueError('An isolated fit cannot supply a model selection')
     review = sweep.review_id(task, step, records)
     if not review:
         raise ValueError(f'Check the current scores and times with sweep-report {task}')
+    from . import sweep_inventory as inventory
+
+    record = None
+    if task in inventory.TASKS and task in inventory.required(settings):
+        if root is None:
+            raise ValueError(f'Check the independent list of initial fits in the run for {task}')
+        fits = {item['unit']: item['spec'] for item in records}
+        record = inventory.reviewed_task(root, settings, task, fits, selection=True)
     models = _names(plan._registered_models(task), 'models')
     if len(models) != 2:
         raise ValueError(f'Expected two different registered models for {task}')
@@ -50,13 +58,15 @@ def proposal(task, step, records, settings):
     measured = {}
     for item in records:
         spec = item['spec']
-        if not spec['comparison'].get('source_only'):
+        # An extra fit still names its starting view. Its score cannot
+        # establish the performance of the starting view or donor alone.
+        if not spec['comparison'].get('source_only') and not sweep_pairs.augmented(spec):
             measured.setdefault(_settings(spec), []).append(item['unit'])
     selected, tested = set(), set()
     for spec in resolve(task, tuple(models), tuple(views), tuple(donors)):
         if (not isinstance(spec, dict) or spec.get('task', task) != task
                 or spec.get('model') not in models or spec.get('view') not in views + donors
-                or spec.get('comparison', {}).get('source_only')):
+                or spec.get('comparison', {}).get('source_only') or sweep_pairs.augmented(spec)):
             raise ValueError(f'Unexpected model, view or source comparison for {task}')
         if spec.get('metric') != target.metric or spec.get('lower_is_better') is not target.lower_is_better:
             raise ValueError(f'Check the metric and direction used for {task}')
@@ -70,6 +80,9 @@ def proposal(task, step, records, settings):
             or {view for _, view in tested} != set(views + donors)):
         raise ValueError(f'Check both tested models, all selected views and augmentation donors for {task}')
     choice = dict(models=models, views=views, donors=donors, fit_keys=sorted(selected), review_id=review)
+    if record is not None:
+        inventory.check_selected_pairs(task, record, fits, selected, models, views + donors)
+        choice['inventory_sha256'] = inventory._digest(record)
     choice['selection_id'] = _identifier(task, choice)
     return choice
 
@@ -93,6 +106,11 @@ def search_identity(settings, task, order, augmentation, excluded):
     identifier = choice.pop('selection_id', None)
     if identifier != _identifier(task, choice):
         raise ValueError(f'Changed initial model selection for {task}')
+    # The worker checks the pair before it starts. A different process
+    # can read the saved search after the registered models have changed.
+    registered = _names(plan._registered_models(task), 'models')
+    if len(registered) != 2 or registered != choice['models']:
+        raise ValueError(f'The search models for {task} differ from the reviewed pair')
     if list(order) != [name for name in choice['views'] if name not in excluded]:
         raise ValueError(f'The search views for {task} differ from the reviewed list')
     if augmentation is not None and augmentation['order'] != choice['donors']:

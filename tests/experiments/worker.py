@@ -297,8 +297,10 @@ def work_row(L, row_name, job, host, mem_gb, a):
 
         res = None
         try:
+            limit = L.fit_limit(row, stage['name'], unit) if hasattr(L, 'fit_limit') else None
+            timeout = min(limit, a.unit_timeout) if limit and a.unit_timeout else (limit or a.unit_timeout)
             res = runner.run_unit(row_name, row, stage['name'], unit, L.root,
-                                  heartbeat=beat, timeout_s=a.unit_timeout,
+                                  heartbeat=beat, timeout_s=timeout,
                                   command_builder=getattr(a, 'command_builder', None))
             verify = getattr(a, 'result_verifier', None)
             if verify and res['status'] == 'ok':
@@ -320,8 +322,12 @@ def work_row(L, row_name, job, host, mem_gb, a):
                 print(f'{row_name} {unit}: ownership changed, leaving the current result alone',
                       flush=True)
                 return
+            # Only the runner's own timer can establish that the fit used
+            # its full allowance. An application can exit with 124 on its own.
+            reached = (res.get('kind') == 'timeout' and limit and timeout == limit)
             L.finish_unit(row_name, stage['name'], unit, res['status'],
-                          seconds=res['seconds'], rc=res['rc'], error=res['error'], log=res['log'])
+                          seconds=res['seconds'], rc=res['rc'], error=res['error'], log=res['log'],
+                          **({'fit_limit_reached': limit} if reached else {}))
             if hasattr(a, 'failed_units'):
                 identity = (row_name, stage['name'], unit)
                 if current['status'] == 'failed':

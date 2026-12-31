@@ -13,11 +13,13 @@ import math
 from pathlib import Path
 import re
 
+from . import crop_sweep, lsst_step2_sweep, lsst_sweep, robo6_sweep
+
 STEP = 'model_sweep'
 PREFIX = 'sweep:'
 SMOKE = 'model_sweep_smoke'
 SCHEMA = 'papers_model_sweep_v1'
-ADAPTERS = {}
+ADAPTERS = {**lsst_step2_sweep.ADAPTERS, **crop_sweep.ADAPTERS, **robo6_sweep.ADAPTERS}
 _EXPERIMENTS = Path(__file__).resolve().parents[1]
 _FRAMEWORK = re.compile(r'f[ _-]*4[14]|framework|compare_sequence_importance', re.I)
 
@@ -35,6 +37,15 @@ def _adapter(task):
             or task not in ADAPTERS):
         raise ValueError(f'No registered initial model sweep for {task}')
     return ADAPTERS[task]
+
+
+def _fit_adapter(task, options):
+    """Preserve the original LSST script, version and fit keys for explicit fits."""
+    adapter = _adapter(task)
+    if (task == 'lsst' and adapter is lsst_step2_sweep.Series
+            and isinstance(options, dict) and 'fits' in options):
+        return lsst_sweep.Archive
+    return adapter
 
 
 def _script(task, adapter):
@@ -98,9 +109,9 @@ def units(task, settings):
     block = _configured(settings)
     if task not in block:
         return {}
-    adapter = _adapter(task)
-    _script(task, adapter)
     options = block[task]
+    adapter = _fit_adapter(task, options)
+    _script(task, adapter)
     if not isinstance(options, dict) or not options.keys() - {'selection'}:
         raise ValueError(f'Missing initial model sweep settings for {task}')
     # Recording the decision must not change the identities of the reviewed fits.
@@ -165,7 +176,7 @@ def result_file(root, task, key):
 
 def command(py, root, task, key, settings, env):
     spec = _expected(task, key, settings)
-    adapter = _adapter(task)
+    adapter = _fit_adapter(task, _configured(settings)[task])
     output = result_file(root, task, key)
     script = _script(task, adapter)
     argv = adapter.command(py, task, spec, output)
@@ -184,37 +195,98 @@ def _check(data, task, key, spec):
         raise ValueError(f'Incomplete or mismatched initial model sweep result for {task} {key}')
 
 
-def validate(data, task, key, settings):
-    _check(data, task, key, _expected(task, key, settings))
+def validate(data, task, key, settings, *, root=None):
+    fits = units(task, settings)
+    if key not in fits:
+        raise ValueError(f'No matching initial model sweep settings for {task} {key}')
+    _check(data, task, key, fits[key])
+    if root is not None:
+        from .sweep_measurements import Measurements
+        Measurements(root, task, settings, fits).check(data)
 
 
 def comparison(root, task, settings):
     """One record per requested fit. Keep missing and invalid measurements visible."""
+    from .sweep_measurements import Measurements
     records = []
-    for key, spec in units(task, settings).items():
+    fits = units(task, settings)
+    measurements = Measurements(root, task, settings, fits)
+    for key, spec in fits.items():
         item = dict(task=task, unit=key, spec=spec, status='missing',
                     heldout_score=None, seconds=None, error=None)
         try:
             data = json.loads(result_file(root, task, key).read_text())
             _check(data, task, key, spec)
+            item.update(measurements.check(data) or {})
             item.update(status='ok', heldout_score=data['heldout_score'], seconds=data['seconds'])
         except FileNotFoundError:
             pass
         except (OSError, ValueError, OverflowError, RecursionError) as exc:
             item.update(status='invalid', error=str(exc))
         records.append(item)
+    if measurements.conflicts:
+        for item in records:
+            error = measurements.conflicts.get(item['unit'])
+            if error:
+                item.update(status='invalid', heldout_score=None, seconds=None, error=error)
     return records
+
+
+def remaining(task, step, records, *, diagnostic=False, selection_hold=None):
+    """Show unresolved attempts separately from valid model measurements."""
+    unresolved = []
+    for record in records:
+        unit = step['units'][record['unit']]
+        if record['status'] != 'ok' or unit['status'] != 'ok':
+            unresolved.append((record, unit))
+    source = sum(bool(r['spec']['comparison'].get('source_only')) for r in records)
+    yield (f'{task} | {len(records)} initial fits including {source} source-only comparisons | '
+           f'{len(records) - len(unresolved)} verified | {len(unresolved)} to check')
+    held = [r for r in records if r.get('selection_hold')]
+    if diagnostic:
+        yield 'Isolated check. Do not select models from these results.'
+    elif selection_hold:
+        yield selection_hold
+    elif held:
+        yield f"Model selection waits on {len(held)} fitted views. {held[0]['selection_hold']}"
+    elif unresolved:
+        yield 'Model selection waits for the outstanding fits. No scores supplied for failed fits.'
+    else:
+        yield 'Review the individual scores, metrics and timings before choosing models and views.'
+    for record, unit in unresolved:
+        spec = record['spec']
+        fold = f"fold {spec['fold']}" if 'fold' in spec else spec['split']
+        attempt = unit.get('seconds')
+        elapsed = f'{attempt:g} s' if _number(attempt) else 'time unknown'
+        name = 'source comparison' if spec['comparison'].get('source_only') else 'initial fit'
+        yield (f"{name} | {spec['model']} | {spec['view']} | {fold} | {spec['metric']} | "
+               f"ledger {unit['status']}, file {record['status']} | "
+               f"attempts {unit.get('attempts') or 0} | latest attempt {elapsed} | "
+               f"fit limit {spec['fit_limit_seconds']:g} s")
+        yield f"  {record['unit']}"
+        if record['status'] == 'ok':
+            yield '  A valid score file exists. Check the attempt and log before repeating this fit.'
+        for label, message in (('Attempt', unit.get('error')), ('File', record.get('error')),
+                               ('Job', unit.get('job')), ('Log', unit.get('log'))):
+            if message:
+                yield f"  {label} | {' '.join(str(message).split())}"
 
 
 def review_id(task, step, records):
     """Identify the exact measurements shown to Adelaide for a single task."""
     if (not records or not step or step.get('name') != STEP
             or set(step['units']) != {item['unit'] for item in records}
-            or any(item['task'] != task or item['status'] != 'ok'
+            or any(item['task'] != task or item['status'] != 'ok' or item.get('selection_hold')
                    or step['units'][item['unit']]['status'] != 'ok' for item in records)):
         return None
     # Each fit key already identifies the task, adapter version and all fit settings.
-    scores = sorted((item['unit'], item['heldout_score'], item['seconds']) for item in records)
+    scores = []
+    for item in records:
+        score = (item['unit'], item['heldout_score'], item['seconds'])
+        if 'features_used' in item:
+            score += (item['features_used'],)
+        scores.append(score)
+    scores.sort()
     return hashlib.sha256(_json([SCHEMA, task, scores]).encode()).hexdigest()
 
 
@@ -240,7 +312,9 @@ def selection_hold(current, task, settings):
             return f'Waiting for the initial model sweep for {task}'
         choice = configured[task].get('selection')
         if choice is None:
-            return f'Waiting for Adelaide to select 2 models after sweep-report {task}'
+            from . import sweep_inventory
+            waiting = sweep_inventory.selection_hold(current.root, settings, task, fits)
+            return waiting or f'Waiting for Adelaide to select 2 models after sweep-report {task}'
         if not isinstance(choice, dict) or not {'models', 'review_id'} <= choice.keys():
             return f'Check the initial model selection for {task}'
         models = choice['models']
@@ -255,7 +329,8 @@ def selection_hold(current, task, settings):
         expected = review_id(task, step, records)
         if not expected or choice['review_id'] != expected:
             return f'Check the current scores and times with sweep-report {task}'
-        if _json(choice) != _json(sweep_selection.proposal(task, step, records, settings)):
+        proposed = sweep_selection.proposal(task, step, records, settings, root=current.root)
+        if _json(choice) != _json(proposed):
             return f'Check the selected views and model settings with sweep-report {task} --selection'
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError,
             ImportError, RuntimeError) as exc:

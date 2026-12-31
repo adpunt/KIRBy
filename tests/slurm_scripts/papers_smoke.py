@@ -79,8 +79,8 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
         raise ValueError('Specify a positive timeout and memory request')
     sweep = step == plan.model_sweep.STEP
     if sweep:
-        if gpu or retry_timeout or not dataset.startswith(plan.model_sweep.PREFIX):
-            raise ValueError('Expected one isolated CPU check for a named initial model fit')
+        if retry_timeout or not dataset.startswith(plan.model_sweep.PREFIX):
+            raise ValueError('Expected one isolated check for a named initial model fit')
         expected = {unit}
     elif dataset not in plan.PAPER2_DATASETS:
         raise ValueError(f'Unknown prediction task {dataset}')
@@ -99,6 +99,11 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
     if sweep and plan.model_sweep.check_smoke(view, view.settings(False)) != (dataset, unit):
         raise ValueError('Worker request differs from the isolated sweep fit')
     row = view.row(dataset)
+    if sweep:
+        from experiments.papers import sweep_resources
+        # Only this private snapshot may stand in for a proposed allocation.
+        view.worker_device = 'gpu' if gpu else 'cpu'
+        sweep_resources.check(view.settings(False), row['dataset'], unit, view.worker_device)
     if ((not sweep and (row['kind'] != 'dataset' or row['dataset'] != dataset)) or row['claim'] is not None
             or any(work['status'] == 'running'
                    for stage in row['stages'] for work in stage['units'].values())):

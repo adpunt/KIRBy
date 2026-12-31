@@ -284,6 +284,12 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             raise ValueError('Initial model sweep is closed or belongs to another task')
         for key in ('KIRBY_SEARCH_SPACE', 'KIRBY_SEARCH_PRUNING', 'KIRBY_SEARCH_AUG'):
             env.pop(key, None)
+        if not verify_only:
+            from experiments.papers import resources, sweep_inventory, sweep_resources
+            sweep_resources.check(st, ds, unit_key, resources.allocation(os.environ))
+            sweep_inventory.dispatch(run_root, st, ds, unit_key)
+            if sweep.SMOKE not in st:
+                env.update(sweep_resources.crop_environment(ds, env))
         argv, env, folder = sweep.command(py, run_root, ds, unit_key, st, env)
         if not verify_only:
             folder.mkdir(parents=True, exist_ok=True)
@@ -638,9 +644,16 @@ def _work(a, root, L, ap):
         except (ValueError, ImportError, RuntimeError) as exc:
             sys.exit(f'Cannot use this allocation. {exc}. No work claimed.')
         if L.worker_device == 'gpu':
-            if a.stage and a.stage != 'reps':
-                sys.exit('A Papers GPU worker can only build missing neural views.')
-            a.stage = 'reps'
+            if a.stage == P.model_sweep.STEP:
+                from experiments.papers import sweep_resources
+                try:
+                    sweep_resources.allow_worker(L.settings(), a.dataset, a.unit, a.max_units)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    sys.exit(f'Cannot check this initial fit. {exc}. No work claimed.')
+            elif a.stage and a.stage != 'reps':
+                sys.exit('A Papers GPU worker can only build missing neural views or check one CUDA fit.')
+            else:
+                a.stage = 'reps'
             a.no_sync = True
     if a.dataset or a.unit:
         L.load()

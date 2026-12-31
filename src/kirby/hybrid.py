@@ -3838,6 +3838,13 @@ def _score_rep_for_budget(X_train, X_val, y_train, y_val,
     return -raw if lower_is_better else raw
 
 
+def _augmentation_values(values):
+    """Use the same values as a base view, including its model-specific missing values."""
+    if _is_grid_view(values):
+        return values
+    return np.nan_to_num(np.clip(values, -1e10, 1e10), nan=0.0, posinf=1e10, neginf=-1e10)
+
+
 def _select_augmentation_features(X_aug, labels, budget, is_classification):
     """
     Select top features from an augmentation array based on RF importance.
@@ -3851,9 +3858,7 @@ def _select_augmentation_features(X_aug, labels, budget, is_classification):
     Returns:
         tuple: (selected_features, selected_indices, importance_scores)
     """
-    # Clean data
-    X_clean = np.clip(X_aug, -1e10, 1e10)
-    X_clean = np.nan_to_num(X_clean, nan=0.0, posinf=1e10, neginf=-1e10)
+    X_clean = _augmentation_values(X_aug)
     
     n_features = X_clean.shape[-1]
     n_select = min(budget, n_features)
@@ -3861,6 +3866,10 @@ def _select_augmentation_features(X_aug, labels, budget, is_classification):
     if n_select >= n_features:
         # Use all features
         return X_clean, np.arange(n_features), np.ones(n_features)
+
+    if _is_grid_view(X_clean):
+        raise ValueError(f'Selecting {n_select} of {n_features} trajectories needs a sequence '
+                         'importance method. Vector random forest importance cannot rank trajectories.')
     
     # Compute importance
     scaler = FeatureScaler()
@@ -6587,15 +6596,16 @@ def apply_augmentation_selection(augmentations, augmentation_info):
                 f"with {X.shape[-1]} features."
             )
         
-        X_selected = X[..., indices]
-        X_selected = np.clip(X_selected, -1e10, 1e10)
-        X_selected = np.nan_to_num(X_selected, nan=0.0, posinf=1e10, neginf=-1e10)
-        
-        selected_parts.append(X_selected)
+        selected_parts.append(_augmentation_values(X[..., indices]))
     
     if len(selected_parts) == 0:
         return None
     
+    if len(selected_parts) == 1 and _is_grid_view(selected_parts[0]):
+        # Keep a lazy view lazy. Dense additions use the same precision as a
+        # combined feature matrix on both the training and held-out samples.
+        part = selected_parts[0]
+        return part.astype(np.float32, copy=False) if isinstance(part, np.ndarray) else part
     return np.concatenate(selected_parts, axis=-1).astype(np.float32)
 
 

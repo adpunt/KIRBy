@@ -229,6 +229,9 @@ def paper_status(current, name, step, key):
         return 'FAILED', detail
     if status != 'pending':
         return 'HELD', detail
+    if step == plan.model_sweep.STEP:
+        from experiments.papers import resources
+        current.worker_device = resources.allocation(os.environ)
     why = current.hold_reason(task, stage) or current.unit_hold_reason(task, stage, key)
     if why:
         return 'HELD', why

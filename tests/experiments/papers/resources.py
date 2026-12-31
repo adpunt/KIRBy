@@ -400,7 +400,7 @@ def allocation(env, cuda_ready=None):
 
 
 def start_worker(ledger, env):
-    """Keep searches and retries on CPU. A GPU worker takes only view builds."""
+    """Keep searches on CPU. Limit GPUs to eligible views and named CUDA fit checks."""
     ledger.worker_device = allocation(env)
     if ledger.worker_device == 'cpu':
         env['CUDA_VISIBLE_DEVICES'] = ''
@@ -419,7 +419,10 @@ def start_worker(ledger, env):
 def worker_allows(ledger, row, step, settings, occupied):
     """Called by the worker under the lock. Audits can still inspect every step."""
     if step != 'reps':
-        return ledger.worker_device != 'gpu'
+        if ledger.worker_device != 'gpu':
+            return True
+        from . import model_sweep
+        return step == model_sweep.STEP and model_sweep.SMOKE in settings
     if getattr(ledger, 'view_submission_busy', False):
         return False
     task = row['dataset']

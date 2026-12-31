@@ -28,7 +28,7 @@ def settings(monkeypatch):
     monkeypatch.setattr(sweep, 'ADAPTERS', {'example': Synthetic})
     spec = dict(model='synthetic', configuration={'value': 1}, view='made_up',
                 split='grouped', preprocessing='none', source='fixture', metric='error',
-                lower_is_better=True, fit_limit_seconds=10, comparison={'published_score': .5})
+                lower_is_better=True, fit_limit_seconds=10, comparison={'published_score': .5, 'input_kind': 'per_series'})
     return {sweep.STEP: {'example': {'fits': [dict(spec, fold=k) for k in range(2)]}}}
 
 
@@ -38,7 +38,8 @@ def result(key, spec):
 
 
 def test_no_tasks_or_implicit_execution():
-    assert not sweep.ADAPTERS
+    assert "lsst" in sweep.ADAPTERS
+    assert sweep.units("lsst", {}) == {}
     assert sweep.tasks({}) == []
     assert sweep.units('unknown', {}) == {}
     assert sweep.hold({}, 'unknown', 'search_f0')

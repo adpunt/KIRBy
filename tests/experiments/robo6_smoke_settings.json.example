@@ -1,0 +1,34 @@
+{
+  "model_sweep": {
+    "robo6": {
+      "models": [
+        {
+          "id": "dbb6a9b6514f99cd1a782e35f42e321dee796e9b7f63c2e5caa597e15c33accc",
+          "inputs": {},
+          "device": "cpu",
+          "seeds": [42]
+        }
+      ],
+      "views": [
+        {"name": "mean_100", "preprocessing": "raw", "settings": {}, "transformation": null}
+      ],
+      "splits": [{"name": "release"}],
+      "fit_limit_seconds": 90
+    },
+    "robo6_tabular": {
+      "models": [
+        {
+          "id": "d71626c2ef533835e52bb4c8b9a419b411e5bd987cec456a5fc1e9b38eb36817",
+          "inputs": {},
+          "device": "cpu",
+          "seeds": [42]
+        }
+      ],
+      "views": [
+        {"name": "raw", "preprocessing": "raw", "settings": {}, "transformation": "tsf_set"}
+      ],
+      "splits": [{"name": "release"}],
+      "fit_limit_seconds": 90
+    }
+  }
+}

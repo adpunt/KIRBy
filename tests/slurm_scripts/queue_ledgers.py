@@ -1267,7 +1267,7 @@ def main(argv=None):
     smoke.add_argument('--unit', required=True)
     smoke.add_argument('--timeout', required=True, type=int, help='seconds for this unit')
     smoke.add_argument('--time', help='check a specific batch wall [days-]HH:MM:SS')
-    smoke.add_argument('--gpu', action='store_true', help='check a missing neural view or confirmed rebuild on HTC')
+    smoke.add_argument('--gpu', action='store_true', help='check a missing neural view, confirmed rebuild or isolated CUDA fit on HTC')
     smoke.add_argument('--retry-timeout', action='store_true',
                        help='retry one isolated search after checking the original timeout log')
     smoke.add_argument('--submit', action='store_true', help='submit after verifying the actual script')
@@ -1306,8 +1306,8 @@ def main(argv=None):
     if a.cmd == 'submit' and a.preview_id is not None and (
             (a.step != 'reps' and a.ahead is None) or not re.fullmatch('[a-f0-9]{16}', a.preview_id)):
         ap.error('Use --preview-id with --step reps or --ahead and the exact ID from the preview')
-    if a.cmd == 'smoke' and a.gpu and a.step != 'reps':
-        ap.error('GPU checks are for first view builds. Use --step reps')
+    if a.cmd == 'smoke' and a.gpu and a.step not in ('reps', 'model_sweep'):
+        ap.error('GPU checks require a first view build or one isolated CUDA fit')
     if a.cmd == 'submit' and (a.gpu or a.step is not None or a.cluster is not None):
         cluster = 'htc' if a.gpu else 'arc'
         if a.cluster and a.cluster != cluster:

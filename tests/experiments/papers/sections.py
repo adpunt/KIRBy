@@ -37,3 +37,21 @@ def report(state):
     for name in sorted(counts.keys() - {'initial views'} - {k for _, names in SECTIONS for k in names}):
         label = 'November, inspection only' if name == P.LEGACY_FULL_STEP else 'Unassigned'
         yield f'{label} | {name} | {sum(counts[name].values())} units'
+
+
+def sweep_hold(current, task, settings):
+    """Only a sweep for this prediction task can hold its initial searches."""
+    sweep = P.model_sweep
+    entry = current.state['rows'].get(sweep.PREFIX + task)
+    if not entry and task not in settings.get(sweep.STEP, {}):
+        return None
+    try:
+        fits = sweep.units(task, settings)
+    except ValueError as exc:
+        return str(exc)
+    step = current.stage_of(entry, sweep.STEP) if entry else None
+    if not fits or not step or set(step['units']) != set(fits):
+        return f'Check the initial model sweep for {task} with extend --all --dry-run'
+    if any(u['status'] != 'ok' for u in step['units'].values()):
+        return f'Waiting for the initial model sweep for {task}'
+    return None

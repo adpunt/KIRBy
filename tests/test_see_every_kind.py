@@ -166,7 +166,9 @@ def test_worker_command_and_recheck_on_restart(run, monkeypatch):
 
 def test_actual_result_required_even_after_success(run, monkeypatch):
     from experiments.noise.noise_helpers import DATASET_REPS
-    from experiments.similarity import s01_similarity_baseline as s01, similarity_helpers
+    import numpy as np
+    from experiments._shared import input_fingerprint
+    from experiments.similarity import s01_similarity_baseline as s01
 
     monkeypatch.setitem(DATASET_REPS, 'logd', {'general': ['view']})
     st = L.read_settings(run)
@@ -178,21 +180,31 @@ def test_actual_result_required_even_after_success(run, monkeypatch):
     assert K.main(args) == 1
     put(path, dict(prediction_task='logd', folds=[dict(fold=0, reps={'other': {}})]))
     assert K.main(args) == 1
-    axes = similarity_helpers.knn_axes('logd', 15)
-    scores = {m: dict(distance=m, sac_n_pairs_undefined_distance=0, sac_rho=0.5)
-              for m in axes['metrics']}
-    reps = {'view': dict(dim=3, by_distance=scores)}
-    folds = [dict(fold=0, reps=reps, n_train=12, n_val=3,
-                  sac_sampling=dict(n_pairs=3, n_pairs_available=3))]
-    put(path, dict(prediction_task='logd', metric_name='spearman', lower_is_better=False,
-                   knn_axes=axes, folds=folds, by_rep=s01._summarise(folds, reps, axes, paper3=True)))
+    # Use a current S01 measurement with its training split and pair counts.
+    samples = np.arange(15)
+    values = np.random.default_rng(42).normal(size=(len(samples), 3))
+    data = dict(dataset_name='logd', task_type='regression', labels=values[:, 0],
+                groups=samples, reps={'view': values})
+    splits = [(samples[samples % 5 != i], samples[samples % 5 == i]) for i in range(5)]
+    monkeypatch.setenv('KIRBY_PAPER3', '1')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(run))
+    monkeypatch.setenv('KIRBY_PAPER3_SMOKE', '1')
+    monkeypatch.setattr(s01, 'sim_outer_folds', lambda *_: splits)
+    config = dict(n_splits=len(splits))
+    result = s01.run(data, config, str(run / 'similarity'), 'logd')
+    result['prediction_task'] = 'logd'
+    assert [f['fold'] for f in result['folds']] == [0]
+    put(path, result)
+    assert K.main(args) == 1
+    result['input_fingerprint'] = input_fingerprint(data, config)
+    put(path, result)
     assert K.main(args) == 0
     put(path, dict(prediction_task='logd', folds=[]))
     assert K.main(args) == 1
     put(path, dict(prediction_task='logd', result_status='skipped'))
     assert K.main(args) == 1
     assert [r['word'] for r in records(run, 'paper3')] == [
-        'FAILED', 'FAILED', 'FINISHED', 'FAILED', 'SKIPPED']
+        'FAILED', 'FAILED', 'FAILED', 'FINISHED', 'FAILED', 'SKIPPED']
 
 
 def test_search_checks_database_and_last_attempt(run):

@@ -446,6 +446,9 @@ class PapersLedger(L_mod.Ledger):
         self.unit_timeout = None
         self.smoke_retry_id = None
         self.worker_device = None
+        # Fit keys bind the task, implementation version and exact settings.
+        self._sweep_devices = {}
+        self._sweep_limits = {}
         # These last only for the current process. A later worker retains
         # the recorded attempt count and can retry after a log check.
         self.worker_failures = set()
@@ -475,6 +478,10 @@ class PapersLedger(L_mod.Ledger):
         return None
 
     def unit_runnable(self, unit):
+        # A fit that used its entire allowance needs a Step 5 review. A lost
+        # allocation remains subject to the normal interrupted-job checks.
+        if unit['status'] == 'failed' and unit.get('fit_limit_reached'):
+            return False
         if unit['status'] == 'failed' and 'reviewed_antibody_retry' in unit:
             from experiments.papers.retry_failed_searches import approved
             return approved(unit)
@@ -503,6 +510,8 @@ class PapersLedger(L_mod.Ledger):
             self._check_smoke_retry(name, stage_name, unit_key, job=job)
         stage = self.stage_of(self.row(name), stage_name)
         unit = stage and stage['units'].get(unit_key)
+        if unit and unit['status'] == 'failed' and unit.get('fit_limit_reached'):
+            return False
         if unit and 'reviewed_antibody_retry' in unit:
             from experiments.papers.retry_failed_searches import hold
             if hold(self.root, self.settings(), name, stage_name, unit_key, unit):
@@ -541,6 +550,7 @@ class PapersLedger(L_mod.Ledger):
         current = stage['units'][unit_key]
         # Keep the approval with the exact earlier failure. It cannot authorise another attempt.
         current.pop('reviewed_antibody_retry', None)
+        current.pop('fit_limit_reached', None)
         current['seconds'] = None
         if previous is not None:
             current.setdefault('previous_failures', []).append(previous)
@@ -557,6 +567,28 @@ class PapersLedger(L_mod.Ledger):
         if self._wall_end is None:
             return None
         return time.time() + (self._wall_end - time.monotonic())
+
+    def fit_limit(self, row, step, unit):
+        """A private timed check can end earlier than a full initial fit."""
+        if step != model_sweep.STEP:
+            return None
+        st = self.settings(False)
+        if model_sweep.SMOKE in st:
+            return None
+        if unit not in self._sweep_limits:
+            # A queue preview may inspect a running fit before listing ready fits.
+            # The fit key binds every setting, including the limit.
+            task = row['dataset']
+            from experiments.papers import sweep_inventory
+            if task not in sweep_inventory.required(st):
+                return None
+            self._remember_limits(model_sweep.units(task, st))
+        if unit not in self._sweep_limits:
+            raise ValueError(f"Missing initial fit limit for {row['dataset']} {unit}")
+        return self._sweep_limits[unit]
+
+    def _remember_limits(self, fits):
+        self._sweep_limits.update((key, spec['fit_limit_seconds']) for key, spec in fits.items())
 
     def required_wall(self, row, step, unit):
         """Seconds required by the existing worker rule for this task and unit."""
@@ -575,7 +607,14 @@ class PapersLedger(L_mod.Ledger):
         longest = self._previous_build_seconds if step == 'reps' else 0
         wanted = measurement(unit)
         if row:
-            for key, work in self.stage_of(row, step)['units'].items():
+            units = self.stage_of(row, step)['units']
+            # Each initial fit has its own key. A different key cannot supply
+            # its runtime, even if two fits use the same model and fold.
+            if step == model_sweep.STEP and wanted == unit:
+                candidates = ((unit, units[unit]),) if unit in units else ()
+            else:
+                candidates = units.items()
+            for key, work in candidates:
                 seconds = work.get('seconds')
                 if (work['status'] != 'ok' or type(seconds) not in (float, int)
                         or not math.isfinite(seconds) or seconds <= longest or measurement(key) != wanted):
@@ -584,13 +623,17 @@ class PapersLedger(L_mod.Ledger):
                         and not work.get('verified_fold0')):
                     continue
                 longest = seconds
-        return max(self.unit_timeout or 0, longest * 1.2)
+        limit = self.fit_limit(row, step, unit) if row else None
+        return max(self.unit_timeout or 0, longest * 1.2, limit or 0)
 
     def fits_wall(self, step, unit, *, row=None):
         """Use the worker's timing rule without starting a known overrun."""
         if self._wall_end is None:
             return True
         required = self.required_wall(row, step, unit)
+        if row and step == model_sweep.STEP and self.fit_limit(row, step, unit) is not None:
+            from experiments.papers.worker_queue import SETUP_SECONDS
+            required += SETUP_SECONDS
         if self.worker_device and not required:
             # Without a matching duration, at least leave the existing allowance
             # for setup and verification. Never borrow a different task's timing.
@@ -672,6 +715,10 @@ class PapersLedger(L_mod.Ledger):
                     _search_reps(st, search, create=False)
             except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
                 return str(exc)
+        if row['kind'] == 'dataset' and name not in ('reps', P.LEGACY_FULL_STEP):
+            why = sections.sweep_hold(self, row['dataset'], st)
+            if why:
+                return why
         if name == model_sweep.STEP:
             if row['kind'] != name or st.get('worker_smoke') or st.get('paper3_smoke'):
                 return 'Initial model sweep outside the approved run'
@@ -681,6 +728,24 @@ class PapersLedger(L_mod.Ledger):
                 return str(exc)
             if not fits or set(fits) != stage['units'].keys():
                 return 'Initial model sweep changed. Check the settings before extend --all.'
+            from experiments.papers import sweep_inventory, sweep_resources
+            why = sweep_inventory.hold(self, st, row['dataset'], fits)
+            if why:
+                return why
+            if row['dataset'] in sweep_inventory.required(st):
+                self._remember_limits(fits)
+            self._sweep_devices.update(sweep_resources.worker_requirements(
+                fits, task=row['dataset'], isolated=model_sweep.SMOKE in st, allocated=self.worker_device))
+            source = self.state['rows'].get(row['dataset'])
+            if source:
+                views = self.stage_of(source, 'reps')
+                if not views or views['units'].get('reps', {}).get('status') != 'ok':
+                    return 'Waiting for initial views before the model sweep'
+                from experiments.papers.representation_cache import check_complete
+                try:
+                    check_complete(st['cache_dir'], row['dataset'])
+                except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
+                    return f'Check initial views. {exc}'
             return None
         if name == P.PRETRAINING_COMPARISON:
             why = excluded_search_hold(st)
@@ -1055,7 +1120,8 @@ class PapersLedger(L_mod.Ledger):
         settings = self.settings()
         if self.worker_device:
             from experiments.papers.resources import worker_allows
-            if not worker_allows(self, row, stage['name'], settings, L_mod.queued_view_jobs()):
+            reserved = L_mod.queued_view_jobs() if stage['name'] == 'reps' else {}
+            if not worker_allows(self, row, stage['name'], settings, reserved):
                 return []
         if 'KIRBY_VIEW_REQUEST' in os.environ:
             from experiments.papers.representation_cache import first_build_pending, first_build_request
@@ -1194,6 +1260,10 @@ class PapersLedger(L_mod.Ledger):
         with no ledger command, the same way rebuilding decided_grid.json
         releases a dataset.
         """
+        if stage['name'] == model_sweep.STEP:
+            from experiments.papers import sweep_resources
+            return sweep_resources.hold(self.settings(False), row['dataset'], unit_key,
+                                        self.worker_device, self._sweep_devices)
         options = self.settings(reload=False).get('paper3', {})
         if stage['name'] in ('paper2', 'paper3'):
             from experiments.papers import budget_schedule
@@ -1467,7 +1537,7 @@ class PapersLedger(L_mod.Ledger):
         if step == model_sweep.STEP:
             if not name.startswith(model_sweep.PREFIX):
                 raise ValueError('Expected an initial model sweep')
-            return model_sweep.validate(data, name[len(model_sweep.PREFIX):], key, settings)
+            return model_sweep.validate(data, name[len(model_sweep.PREFIX):], key, settings, root=self.root)
         if key in P.METRIC_UNITS:
             from experiments.papers import metric_source, paper3_results
             ids = self.reduced_search_ids(name)
@@ -1562,7 +1632,7 @@ class PapersLedger(L_mod.Ledger):
         return data
 
     def finish_unit(self, name, stage_name, unit_key, status, seconds=None,
-                    rc=None, error=None, log=None):
+                    rc=None, error=None, log=None, fit_limit_reached=None):
         row = self.row(name)
         first = self.first_noise(stage_name, unit_key)
         files = {}
@@ -1594,6 +1664,10 @@ class PapersLedger(L_mod.Ledger):
         u = stage['units'][unit_key]
         if status != 'ok' and self.experiment_skipped(unit_key):
             status, error = 'skipped', f'experiment skipped: {self.experiment_skipped(unit_key)}'
+        if (stage_name == model_sweep.STEP and status == 'failed' and fit_limit_reached
+                and fit_limit_reached == self.fit_limit(row, stage_name, unit_key)):
+            u['fit_limit_reached'] = fit_limit_reached
+            error = f'Initial fit reached its {fit_limit_reached:g} s limit. Review at Step 5.'
         u.update(status=status, ended=now(), rc=rc, error=error)
         if unit_key == P.METRICS:
             u.pop('metric_source', None)
@@ -2237,10 +2311,21 @@ def main(argv=None):
                             help='summarize verified differences from full and compare capped with uncapped')
     p = sub.add_parser('pretraining-report', help='show verified held-out scores at both learning rates')
     p.add_argument('task', choices=P.PRETRAINING_DATASETS, help='one pretraining prediction task')
+    p = sub.add_parser('sweep-preview', help='show all initial fits that the shared switch would release')
+    p.add_argument('--expected', nargs='+', type=Path, metavar='FILE',
+                   help='match all planned fit keys and settings to supplied JSON Lines inventories')
+    p.add_argument('--inventory', type=Path, metavar='FILE',
+                   help='check a separate review of compatible views, models, splits and additions')
+    p.add_argument('--details', action='store_true', help='list the device and status of every fit')
     p = sub.add_parser('sweep-report', help='show the initial model comparison for a prediction task')
     p.add_argument('task', help='prediction task name without the sweep prefix')
-    p.add_argument('--selection', action='store_true',
-                   help='compare the registered search models, views and settings with the reviewed fits')
+    sweep_report = p.add_mutually_exclusive_group()
+    sweep_report.add_argument('--pairs', action='store_true',
+                              help='compare each augmented fit with its exact starting fit')
+    sweep_report.add_argument('--selection', action='store_true',
+                              help='compare the registered search models, views and settings with the reviewed fits')
+    sweep_report.add_argument('--needs', action='store_true',
+                              help='show missing fits, attempts, failures and saved files that need review')
     p = sub.add_parser('audit', help='read counts, holds and failures without changing the run')
     checks = p.add_mutually_exclusive_group()
     checks.add_argument('--verify', action='store_true', help='also verify the saved outputs')
@@ -2405,6 +2490,12 @@ def main(argv=None):
             sys.exit('Name the run with --run before saving progress.')
         print(render_progress(L.state))
         job_progress.report(L.root, L.state, record=a.track, details=a.details)
+    elif a.cmd == 'sweep-preview':
+        from experiments.papers import sweep_preview
+        try:
+            sweep_preview.preview(root, expected=a.expected or (), details=a.details, inventory=a.inventory)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, OverflowError) as exc:
+            sys.exit(f'Cannot verify the initial fits. {exc}')
     elif a.cmd == 'sweep-report':
         L.load()
         name = model_sweep.PREFIX + a.task
@@ -2416,15 +2507,37 @@ def main(argv=None):
             sys.exit('Sweep settings differ from the ledger. Check extend --all --dry-run.')
         review = (None if L.settings(False).get('worker_smoke') else
                   model_sweep.review_id(a.task, step, results))
+        if a.pairs:
+            from experiments.papers import sweep_pairs
+            if L.settings(False).get('worker_smoke'):
+                sys.exit('Use the two isolated fit results with the dataset comparison reader.')
+            try:
+                for line in sweep_pairs.report(a.task, step, results):
+                    print(line)
+            except ValueError as exc:
+                sys.exit(str(exc))
+            return
+        from experiments.papers import sweep_inventory
+        waiting = sweep_inventory.selection_hold(root, L.settings(False), a.task,
+                                                  {r['unit']: r['spec'] for r in results})
+        if waiting:
+            review = None
+        if a.needs:
+            for line in model_sweep.remaining(a.task, step, results, selection_hold=waiting,
+                                              diagnostic=L.settings(False).get('worker_smoke')):
+                print(line)
+            return
         if a.selection:
             from experiments.papers import sweep_selection
             try:
-                selection = sweep_selection.proposal(a.task, step, results, L.settings(False))
+                selection = sweep_selection.proposal(a.task, step, results, L.settings(False), root=root)
             except (ValueError, TypeError, KeyError, OSError, ImportError, AttributeError,
                     RuntimeError, OverflowError) as exc:
                 sys.exit(f'Cannot verify the selection for {a.task}. {exc}')
             print(json.dumps(dict(task=a.task, selection=selection), sort_keys=True, allow_nan=False))
             return
+        if waiting:
+            print(waiting, file=sys.stderr)
         for item in results:
             unit = step['units'][item['unit']]
             print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log'), review_id=review,

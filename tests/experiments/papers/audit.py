@@ -707,11 +707,22 @@ def _compare_early(current, name, key, result):
                     raise ValueError(f'{error}. Different training features for {view} on fold {i}')
 
 
-def checked_result(current, name, step, key, *, report_skipped=False):
+def checked_result(current, name, step, key, *, sweep_fits=None, measurements=None, report_skipped=False):
     """Read the exact result accepted by the audit before reporting scores."""
     path = P.result_file(current.root, step, name, key)
     before = _stamp(path)
-    result = current.read_result(path, name, step, key)
+    if step == P.model_sweep.STEP and sweep_fits is not None:
+        task = name.removeprefix(P.model_sweep.PREFIX)
+        if task == name or key not in sweep_fits:
+            raise ValueError(f'No matching initial model sweep settings for {task} {key}')
+        result = json.loads(path.read_text())
+        P.model_sweep._check(result, task, key, sweep_fits[key])
+        if measurements is None:
+            from experiments.papers.sweep_measurements import Measurements
+            measurements = Measurements(current.root, task, current.settings(False), sweep_fits)
+        measurements.check(result)
+    else:
+        result = current.read_result(path, name, step, key)
     skipped = result.get('skipped') or result.get('result_status') == 'skipped'
     if skipped:
         if not report_skipped:
@@ -802,6 +813,7 @@ def _report(current, verify, errors):
             counts = totals[title]
             reason = None
             review = None
+            sweep_fits = measurements = None
             for key, unit in step['units'].items():
                 status = unit['status']
                 counts[status] += 1
@@ -839,7 +851,17 @@ def _report(current, verify, errors):
                                 review = P.model_sweep.decision_hold(current, row, title, settings) or ''
                             if review:
                                 raise ValueError(review)
-                            if not _verify_unit(current, name, title, key):
+                            if title == P.model_sweep.STEP:
+                                # Rebuild from settings once per task and report. Still read
+                                # and verify every file, including changes during this check.
+                                if sweep_fits is None:
+                                    task = name.removeprefix(P.model_sweep.PREFIX)
+                                    from experiments.papers.sweep_measurements import Measurements
+                                    sweep_fits = P.model_sweep.units(task, settings)
+                                    measurements = Measurements(current.root, task, settings, sweep_fits)
+                                checked_result(current, name, title, key, sweep_fits=sweep_fits,
+                                               measurements=measurements)
+                            elif not _verify_unit(current, name, title, key):
                                 raise ValueError('No verification available for this step')
                             verified.add((name, title, key))
                         except Exception as exc:
@@ -847,6 +869,13 @@ def _report(current, verify, errors):
                             invalid.add((name, title, key))
                 elif status not in STATUSES:
                     errors.append(f'{name} {title} {key} unknown unit status')
+            if measurements is not None:
+                for key, why in measurements.conflicts.items():
+                    record = (name, title, key)
+                    if record in verified:
+                        verified.remove(record)
+                        invalid.add(record)
+                        errors.append(f'{name} {title} {key} {why}')
     print('Step | ok | running | failed | skipped | pending | held among pending')
     for name, counts in totals.items():
         numbers = ' | '.join(str(counts[s]) for s in STATUSES)
