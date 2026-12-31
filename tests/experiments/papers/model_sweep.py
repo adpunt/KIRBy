@@ -20,6 +20,18 @@ PREFIX = 'sweep:'
 SMOKE = 'model_sweep_smoke'
 SCHEMA = 'papers_model_sweep_v1'
 ADAPTERS = {**lsst_step2_sweep.ADAPTERS, **crop_sweep.ADAPTERS, **robo6_sweep.ADAPTERS}
+BEANS = frozenset(('beans_bats', 'beans_bats_tabular'))
+# The BEANS dataset code imports NumPy. The queue and unrelated plans must
+# still load with the standard library on a login node.
+try:
+    from . import beans_sweep
+except ModuleNotFoundError as exc:
+    if exc.name != 'numpy':
+        raise
+else:
+    if beans_sweep.ADAPTERS.keys() != BEANS or ADAPTERS.keys() & BEANS:
+        raise ValueError('Check the two BEANS initial sweep names before registration')
+    ADAPTERS.update(beans_sweep.ADAPTERS)
 _EXPERIMENTS = Path(__file__).resolve().parents[1]
 _FRAMEWORK = re.compile(r'f[ _-]*4[14]|framework|compare_sequence_importance', re.I)
 
@@ -33,6 +45,8 @@ def _number(value):
 
 
 def _adapter(task):
+    if isinstance(task, str) and task in BEANS and task not in ADAPTERS:
+        raise ValueError('Activate the Python environment with NumPy to check BEANS fits')
     if (not isinstance(task, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', task)
             or task not in ADAPTERS):
         raise ValueError(f'No registered initial model sweep for {task}')

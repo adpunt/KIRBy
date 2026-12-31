@@ -76,6 +76,9 @@ def report(task, step, records):
     if task == 'ucr_crop':
         from .sweep_inventory import crop_donors
         donors = crop_donors(fits, links)
+    elif task in sweep.BEANS:
+        from .sweep_beans import donor_keys
+        donors = donor_keys(fits, links)
     elif task in ('robo6', 'robo6_tabular'):
         from .sweep_inventory import robo6_donors
         donors = robo6_donors(fits, links)
@@ -93,7 +96,7 @@ def report(task, step, records):
             if after not in donors:
                 yield '  Conditional features depend on the starting view. Compare the two fits above.'
             elif donors[after] is None:
-                dataset = 'Crop' if task == 'ucr_crop' else 'RoBo6'
+                dataset = 'BEANS' if task in sweep.BEANS else 'Crop' if task == 'ucr_crop' else 'RoBo6'
                 yield f'  Missing standalone {dataset} fit for the added view with this model and split.'
             else:
                 key = donors[after]

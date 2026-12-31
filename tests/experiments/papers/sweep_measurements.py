@@ -1,4 +1,4 @@
-"""Check saved inputs and predictions before comparing Crop, LSST and RoBo6 fits.
+"""Check saved inputs and predictions before comparing Crop, LSST, BEANS and RoBo6 fits.
 
 Read each fit once per report. A later fit may be needed to compare an
 addition with the same inputs on their own, in either publication order.
@@ -24,8 +24,9 @@ class Measurements:
                     and (inventory.PIN in settings or 'open' in settings))
         self.crop = reviewed and task in sweep.crop_sweep.ADAPTERS
         self.robo6 = reviewed and task in sweep.robo6_sweep.ADAPTERS
+        self.beans = reviewed and task in sweep.BEANS
         self.crop_pairs = {}
-        self.review = self.crop or self.robo6 or (
+        self.review = self.crop or self.robo6 or self.beans or (
             reviewed and task in sweep.lsst_step2_sweep.ADAPTERS
             and sweep._fit_adapter(task, settings[sweep.STEP][task]) is sweep.lsst_step2_sweep.ADAPTERS[task])
 
@@ -35,7 +36,10 @@ class Measurements:
         try:
             if self.views is None:
                 record = inventory.reviewed_task(self.root, self.settings, self.task, self.fits)
-                self.views = record if self.robo6 else record['views']
+                self.views = record if self.robo6 or self.beans else record['views']
+            if self.beans:
+                from . import sweep_beans
+                return sweep_beans.read(self, result)
             if self.crop:
                 return self._check_crop(result)
             if self.robo6:

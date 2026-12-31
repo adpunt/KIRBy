@@ -155,9 +155,15 @@ def _required(spec, task, isolated):
         if kind in ('per_time_step', 'T'):
             raise ValueError(WAIT_T)
         # The original LSST and Crop fits predate input_kind. Keep their exact keys.
-        known_series = task == 'lsst' or task in model_sweep.crop_sweep.ADAPTERS
+        known_series = task == 'lsst' or task in model_sweep.crop_sweep.ADAPTERS or task in model_sweep.BEANS
         if kind not in ('per_series', 'S') and not (kind is None and known_series):
             raise ValueError(WAIT_KIND)
+        if task in model_sweep.BEANS:
+            if spec['configuration'].get('diagnostic') is not False or spec['split'] not in (
+                    'released_validation', 'grouped_validation'):
+                raise ValueError('Keep diagnostic BEANS fits in an isolated check')
+            if spec['fit_limit_seconds'] != 10800:
+                raise ValueError('Check the 10,800-second BEANS initial fit limit')
     return device(spec)
 
 

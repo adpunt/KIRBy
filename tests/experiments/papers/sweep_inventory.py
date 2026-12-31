@@ -17,7 +17,7 @@ FILE = 'sweep_inventory.json'
 PIN = 'sweep_inventory_sha256'
 # The original LSST archive uses different inputs and fit keys.
 TASKS = frozenset({*sweep.lsst_step2_sweep.ADAPTERS, *sweep.crop_sweep.ADAPTERS,
-                   *sweep.robo6_sweep.ADAPTERS})
+                   *sweep.robo6_sweep.ADAPTERS, *sweep.BEANS})
 
 
 def _digest(value):
@@ -69,6 +69,9 @@ def _width(task, spec):
     if task == 'ucr_crop_tabular':
         from .crop_views import vector_width
         return vector_width(spec['view'], spec['configuration']['view'])
+    if task in sweep.BEANS:
+        from experiments.beans.evidence import width
+        return width(spec)
     if task in sweep.robo6_sweep.ADAPTERS:
         return spec['configuration']['view']['width']
     return None
@@ -153,7 +156,7 @@ def _requirements(task, record):
         width = item['width']
         if 'fitted_inputs' in item:
             _lsst_inputs(item)
-        if ((task == 'ucr_crop_tabular' or 'fitted_inputs' in item)
+        if ((task in ('ucr_crop_tabular', 'beans_bats_tabular') or 'fitted_inputs' in item)
                 and width == 'fitted' and item['narrow'] is False):
             # The fitted vector can have a different width on each training fold.
             # Check its measured width before any model selection.
@@ -186,7 +189,7 @@ def _requirements(task, record):
             if isinstance(starting, dict):
                 _object(starting, ('incompatible',), f'{task} incompatible addition for {case}')
                 reason = starting['incompatible']
-                if (not (task == 'ucr_crop' and views[donor]['width'] == 1
+                if (not (task in ('ucr_crop', 'beans_bats') and views[donor]['width'] == 1
                          or task in sweep.robo6_sweep.ADAPTERS and views[donor]['width'] in (1, 2))
                         or not isinstance(reason, str) or not reason.strip()):
                     raise ValueError(f'{task} check the incompatible addition and its reason for {case}')
@@ -280,6 +283,9 @@ def crop_donors(fits, links):
 
 def _check_incompatible(task, spec, views):
     """Require an input restriction verified by the adapter, even for one added trajectory."""
+    if task in sweep.BEANS:
+        from experiments.beans.inventory import check_fixed_waveform
+        return check_fixed_waveform(task, spec)
     if task in sweep.robo6_sweep.ADAPTERS:
         if spec.get('task') == task:
             sweep.robo6_sweep.validate(task, spec)
@@ -322,11 +328,14 @@ def _lsst_addition(spec, alone):
 
 def verify_task(task, record, fits, *, selection=False, coverage=None, incompatible=None):
     """Check coverage and exact fit identities. No score is used for admission."""
-    if task in sweep.robo6_sweep.ADAPTERS and isinstance(record, dict) and 'folds' in record:
-        return _robo6_folds(task, record, fits, selection, coverage, incompatible)
+    if (task in sweep.robo6_sweep.ADAPTERS or task in sweep.BEANS) and isinstance(record, dict) and 'folds' in record:
+        return _review_folds(task, record, fits, selection, coverage, incompatible)
     alone, additions, deferred, available, waiting = _requirements(task, record)
     views = record['views']
     links = sweep_pairs.pairs(fits)
+    if task in sweep.BEANS:
+        from . import sweep_beans
+        sweep_beans.check_plan(task, fits, links, views, selection=selection)
     crop = crop_donors(fits, links) if task == 'ucr_crop' else {}
     robo6 = robo6_donors(fits, links) if task in sweep.robo6_sweep.ADAPTERS else {}
     other = _ids(record.get('requested', {}).get('other_additions', []), links,
@@ -419,14 +428,18 @@ def verify_task(task, record, fits, *, selection=False, coverage=None, incompati
     return len(alone), len(additions)
 
 
-def _robo6_folds(task, record, fits, selection, coverage, incompatible):
+def _review_folds(task, record, fits, selection, coverage, incompatible):
     """A fitted conversion can need an intact addition in just one training fold."""
-    from .robo6_inventory import split_fits
+    if task in sweep.BEANS:
+        from .sweep_beans import split_fits
+    else:
+        from .robo6_inventory import split_fits
 
     _object(record, ('folds',), f'{task} fold declarations')
     groups, declarations = split_fits(fits), record['folds']
     if not groups or not isinstance(declarations, dict) or groups.keys() != declarations.keys():
-        raise ValueError(f'Check the RoBo6 fold declarations for {task}')
+        name = 'BEANS' if task in sweep.BEANS else 'RoBo6'
+        raise ValueError(f'Check the {name} fold declarations for {task}')
     n_alone = n_pairs = 0
     deferred, available, exclusions, waiting = [], [], [], False
     for fold, part in groups.items():
