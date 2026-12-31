@@ -1,5 +1,6 @@
 """Match an approved initial fit to the device it needs, without changing the fit key."""
 
+import hashlib
 from importlib.machinery import PathFinder
 import os
 from pathlib import Path
@@ -24,8 +25,58 @@ def crop_environment(task, env):
     paths = [p for p in env.get('PYTHONPATH', '').split(os.pathsep) if p and p != str(ARC_PACKAGES)]
     if ARC_PACKAGES.is_dir():
         paths.insert(0, str(ARC_PACKAGES))
-    return dict(GRID_DATA_ROOT=str(grid), KIRBY_BENCHMARKS_DIR=str(data),
-                PYTHONPATH=os.pathsep.join(paths))
+    update = dict(GRID_DATA_ROOT=str(grid), KIRBY_BENCHMARKS_DIR=str(data),
+                  PYTHONPATH=os.pathsep.join(paths))
+    # Accept the exported Crop bundle or the source tree used in the archive checks.
+    # A path supplied by the caller takes precedence, even if it needs repair.
+    for variable, locations in (
+            ('KIRBY_TS2VEC_DIR', (grid / 'ts2vec', data / 'opssat_ad/ext/ts2vec')),
+            ('KIRBY_CROP_SOURCES', (grid / 'sources',))):
+        if env.get(variable):
+            update[variable] = env[variable]
+        else:
+            for location in locations:
+                if location.is_dir():
+                    update[variable] = str(location)
+                    break
+    return update
+
+
+def _encoder_source(view):
+    """Use the same file order and hashes as the Crop encoders."""
+    from . import crop_embeddings, crop_self_supervised as trained
+
+    if view == 'ts2vec':
+        return ('KIRBY_TS2VEC_DIR', '', crop_embeddings.TS2VEC_FILES, crop_embeddings.TS2VEC_DIGEST)
+    if view == 't_loss':
+        return ('KIRBY_CROP_SOURCES', trained._TL, trained._TL_FILES, trained.SETTINGS[view]['code_sha256'])
+    if view == 'tst':
+        return ('KIRBY_CROP_SOURCES', 'mvts_transformer', trained._TST_FILES, trained.SETTINGS[view]['code_sha256'])
+    return None
+
+
+def _encoder_hold(view, paths):
+    source = _encoder_source(view)
+    if source is None:
+        return None
+    variable, name, files, expected = source
+    if not paths.get(variable) or not Path(paths[variable]).is_absolute():
+        return f'Crop {view} needs an absolute {variable} on ARC.'
+    folder = Path(paths[variable]) / name
+    digest = hashlib.sha256()
+    for filename in files:
+        path = folder / filename
+        try:
+            if not path.is_file():
+                return f'Crop {view} needs {path} on ARC.'
+            with path.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b''):
+                    digest.update(chunk)
+        except OSError:
+            return f'Cannot read Crop {view} source {path} on ARC.'
+    if digest.hexdigest() != expected:
+        return f'The Crop {view} source differs at {folder}. Check {variable}.'
+    return None
 
 
 def worker_requirements(fits, *, task, isolated, allocated):
@@ -38,15 +89,32 @@ def worker_requirements(fits, *, task, isolated, allocated):
     except ValueError as exc:
         return {key: str(exc) if wanted == 'cpu' else wanted for key, wanted in devices.items()}
     if paths:
+        from . import crop_embeddings
+
         search = paths['PYTHONPATH'].split(os.pathsep) + sys.path
-        for package, models in (
-                ('aeon', {'quant_386', 'quantiles_rf_620', 'tsfresh_selected_rf_622'}),
-                ('tsfresh', {'tsfresh_selected_rf_622'}),
-                ('torch', {'gru_84', 'resnet_453', 'litetime_195'})):
-            if PathFinder.find_spec(package, search) is None:
-                for key, spec in fits.items():
-                    if devices[key] == 'cpu' and spec['model'] in models:
-                        devices[key] = f"{spec['model']} needs {package}. Check the Crop packages on ARC."
+        missing = {name for name in ('aeon', 'tsfresh', 'torch') if PathFinder.find_spec(name, search) is None}
+        checked = {}
+        for key, spec in fits.items():
+            if devices[key] != 'cpu':
+                continue
+            model, view = spec['model'], spec.get('view')
+            # Both QUANT estimators call aeon's PyTorch transformation, including on CPU.
+            packages = []
+            if model in ('quant_386', 'quantiles_rf_620', 'tsfresh_selected_rf_622'):
+                packages.append('aeon')
+            if model == 'tsfresh_selected_rf_622':
+                packages.append('tsfresh')
+            if (model in ('quant_386', 'quantiles_rf_620', 'gru_84', 'resnet_453', 'litetime_195')
+                    or view in crop_embeddings.VIEWS):
+                packages.append('torch')
+            absent = next((p for p in packages if p in missing), None)
+            if absent:
+                devices[key] = f"{model} on {view} needs {absent}. Check the Crop packages on ARC."
+            elif view in crop_embeddings.VIEWS:
+                if view not in checked:
+                    checked[view] = _encoder_hold(view, paths)
+                if checked[view]:
+                    devices[key] = checked[view]
     return devices
 
 
@@ -93,11 +161,18 @@ def _required(spec, task, isolated):
     return device(spec)
 
 
-def for_fit(settings, task, key):
+def for_fit(settings, task, key, *, allocated=None):
     spec = model_sweep.units(task, settings).get(key)
     if spec is None:
         raise ValueError(f'No initial fit for {task} {key}')
-    return _required(spec, task, model_sweep.SMOKE in settings)
+    isolated = model_sweep.SMOKE in settings
+    wanted = _required(spec, task, isolated)
+    if wanted == allocated == 'cpu' and task == 'ucr_crop' and not isolated:
+        # The files can change between a claim and the worker building the command.
+        why = worker_requirements({key: spec}, task=task, isolated=False, allocated=allocated)[key]
+        if why != 'cpu':
+            raise ValueError(why)
+    return wanted
 
 
 def requirements(fits, *, task=None, isolated=False):
@@ -115,7 +190,7 @@ def hold(settings, task, key, allocated, known):
     wanted = known.get(key)
     try:
         if wanted is None:
-            wanted = for_fit(settings, task, key)
+            wanted = for_fit(settings, task, key, allocated=allocated)
         if wanted not in ('cpu', 'gpu'):
             return wanted
         check(settings, task, key, allocated, wanted=wanted)
@@ -127,7 +202,7 @@ def hold(settings, task, key, allocated, known):
 def check(settings, task, key, allocated, *, wanted=None):
     """Refuse the wrong device even when a single fit is named directly."""
     if wanted is None:
-        wanted = for_fit(settings, task, key)
+        wanted = for_fit(settings, task, key, allocated=allocated)
     if wanted == 'gpu' and model_sweep.SMOKE not in settings:
         raise ValueError('A CUDA fit needs an isolated HTC check before production')
     if wanted == 'gpu' and allocated != 'gpu':

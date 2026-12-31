@@ -44,6 +44,24 @@ def test_empty_ledger_reports_the_unplanned_work(proposal, monkeypatch, capsys):
     assert not result['other_planned_keys']
 
 
+def test_proposed_files_and_live_counts_are_separate(proposal, monkeypatch, capsys):
+    monkeypatch.setattr(coverage, '_snapshot', lambda root: ({'open': {}}, {}))
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'arc')
+    monkeypatch.setenv('SLURM_JOB_PARTITION', 'interactive')
+    monkeypatch.setenv('SLURM_JOB_ID', '1234')
+    missing = {key: 'ts2vec files missing' if spec['view'] == 'ts2vec' else 'cpu'
+               for key, spec in proposal[1].items()}
+    monkeypatch.setattr(coverage.sweep_resources, 'worker_requirements', lambda *a, **kw: missing)
+    report = coverage.review(None)
+    coverage.show(report)
+    text = capsys.readouterr().out
+    assert 'unplanned 660' in text
+    assert 'checks passed 600/660' in text and '60 proposed fits waiting' in text
+    assert 'verified' not in text
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'htc')
+    assert coverage._arc_files(proposal[1]) is None
+
+
 def test_changed_attempt_invalidates_report(proposal, monkeypatch):
     calls = iter([({'open': {}}, {}), ({'open': {}}, {check.UNIT: {'status': 'running'}})])
     monkeypatch.setattr(coverage, '_snapshot', lambda root: next(calls))

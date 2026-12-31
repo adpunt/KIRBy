@@ -118,7 +118,7 @@ def test_other_inputs_and_explicit_paths(arc, tmp_path):
 @pytest.mark.parametrize('package,models', [
     ('aeon', {'quant_386', 'quantiles_rf_620', 'tsfresh_selected_rf_622'}),
     ('tsfresh', {'tsfresh_selected_rf_622'}),
-    ('torch', {'gru_84', 'resnet_453', 'litetime_195'}),
+    ('torch', {'gru_84', 'resnet_453', 'litetime_195', 'quant_386', 'quantiles_rf_620'}),
 ])
 def test_dependency_hold_only_applies_to_affected_models(arc, monkeypatch, package, models):
     arc.parent.mkdir(parents=True)
@@ -134,3 +134,106 @@ def test_dependency_hold_only_applies_to_affected_models(arc, monkeypatch, packa
     for isolated, worker_type in [(True, 'cpu'), (False, None), (False, 'gpu')]:
         devices = route.worker_requirements(fits, task=DIRECT, isolated=isolated, allocated=worker_type)
         assert set(devices.values()) == {'cpu'}
+
+
+@pytest.fixture
+def encoders(arc, monkeypatch):
+    import hashlib
+    from experiments.papers import crop_embeddings, crop_self_supervised as trained
+
+    arc.parent.mkdir(parents=True)
+    arc.touch()
+    for variable in ('KIRBY_CROP_SOURCES', 'KIRBY_TS2VEC_DIR'):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(route, 'PathFinder', SimpleNamespace(find_spec=lambda *args: object()))
+    grid = crop_data.ARC_GRID
+    folders = {'ts2vec': grid / 'ts2vec', 't_loss': grid / 'sources' / trained._TL,
+               'tst': grid / 'sources/mvts_transformer'}
+    sources = {}
+    for view, directory in folders.items():
+        _, _, names, _ = route._encoder_source(view)
+        digest = hashlib.sha256()
+        for name in names:
+            file = directory / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes((view + '/' + name).encode())
+            digest.update(file.read_bytes())
+            sources[view] = file
+        if view == 'ts2vec':
+            monkeypatch.setattr(crop_embeddings, 'TS2VEC_DIGEST', digest.hexdigest())
+        else:
+            monkeypatch.setitem(trained.SETTINGS[view], 'code_sha256', digest.hexdigest())
+    specs = {view: dict(model='tsfresh_selected_rf_622', configuration={}, view=view, comparison={})
+             for view in ('ts2vec', 't_loss', 'tst', 'raw')}
+    return sources, specs
+
+
+def _check(specs):
+    return route.worker_requirements(specs, task=DIRECT, isolated=False, allocated='cpu')
+
+
+@pytest.mark.parametrize('view', ['ts2vec', 't_loss', 'tst'])
+def test_only_the_affected_encoder_waits_on_missing_or_modified_code(encoders, view, monkeypatch):
+    files, specs = encoders
+    assert set(_check(specs).values()) == {'cpu'}
+    monkeypatch.setattr(sweep, 'units', lambda *args: specs)
+    route.check({}, DIRECT, view, 'cpu')
+    files[view].write_bytes(b'new source')
+    devices = _check(specs)
+    assert [k for k, value in devices.items() if value != 'cpu'] == [view]
+    assert 'source differs' in devices[view]
+    with pytest.raises(ValueError, match='source differs'):
+        route.check({}, DIRECT, view, 'cpu')
+    files[view].unlink()
+    assert str(files[view]) in _check(specs)[view]
+    route.check({}, DIRECT, 'raw', 'cpu')
+
+
+def test_encoder_needs_torch_even_if_the_classifier_does_not(encoders, monkeypatch):
+    _, specs = encoders
+    monkeypatch.setattr(route, 'PathFinder', SimpleNamespace(
+        find_spec=lambda name, paths: None if name == 'torch' else object()))
+    devices = _check(specs)
+    assert devices['raw'] == 'cpu'
+    assert all('needs torch' in devices[name] for name in ('ts2vec', 't_loss', 'tst'))
+
+
+def test_exported_and_archive_ts2vec_copies_are_checked_without_ignoring_overrides(encoders, monkeypatch):
+    _, specs = encoders
+    grid = crop_data.ARC_GRID
+    env_before = dict(os.environ)
+    paths = route.crop_environment(DIRECT, os.environ)
+    assert paths['KIRBY_TS2VEC_DIR'] == str(grid / 'ts2vec')
+    assert paths['KIRBY_CROP_SOURCES'] == str(grid / 'sources')
+    assert os.environ == env_before
+    other = grid / 'benchmarks_protocol/opssat_ad/ext/ts2vec'
+    other.parent.mkdir(parents=True)
+    (grid / 'ts2vec').rename(other)
+    assert route.crop_environment(DIRECT, os.environ)['KIRBY_TS2VEC_DIR'] == str(other)
+    assert _check(specs)['ts2vec'] == 'cpu'
+    monkeypatch.setenv('KIRBY_TS2VEC_DIR', 'relative')
+    assert 'absolute KIRBY_TS2VEC_DIR' in _check(specs)['ts2vec']
+    monkeypatch.setenv('KIRBY_TS2VEC_DIR', str(grid / 'missing'))
+    assert '/missing/ts2vec.py' in _check(specs)['ts2vec']
+    monkeypatch.setenv('KIRBY_CROP_SOURCES', str(grid / 'other'))
+    assert '/other/' in _check(specs)['t_loss']
+    assert '/other/' in _check(specs)['tst']
+
+
+def test_encoder_source_checked_once_per_type_and_not_reused_on_the_next_claim(encoders, monkeypatch):
+    files, specs = encoders
+    specs['second'] = dict(specs['ts2vec'])
+    checked = []
+    original = route._encoder_hold
+
+    def record(view, paths):
+        checked.append(view)
+        return original(view, paths)
+
+    monkeypatch.setattr(route, '_encoder_hold', record)
+    assert set(_check(specs).values()) == {'cpu'}
+    assert sorted(checked) == ['t_loss', 'ts2vec', 'tst']
+    files['ts2vec'].write_text('new version')
+    devices = _check(specs)
+    assert checked.count('ts2vec') == 2
+    assert devices['ts2vec'] == devices['second'] != 'cpu'

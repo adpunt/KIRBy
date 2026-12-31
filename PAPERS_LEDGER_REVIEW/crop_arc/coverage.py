@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from experiments.papers import crop_additions, crop_inventory, crop_sweep, model_sweep as sweep
@@ -128,8 +129,19 @@ def _addition(case, views, donor, group, records, attempts):
     return dict(info, **extra)
 
 
+def _arc_files(expected):
+    """Separate checks of code and package availability from any live fit count."""
+    if (os.environ.get('SLURM_CLUSTER_NAME') != 'arc'
+            or os.environ.get('SLURM_JOB_PARTITION') != 'interactive'
+            or not os.environ.get('SLURM_JOB_ID', '').isdigit()):
+        return None
+    checked = sweep_resources.worker_requirements(expected, task=TASK, isolated=False, allocated='cpu')
+    return {key: reason for key, reason in checked.items() if reason != 'cpu'}
+
+
 def review(root):
     request, expected, keys = proposal()
+    missing = _arc_files(expected)
     settings, attempts = _snapshot(root)
     records = _read(root, settings, attempts)
     standalone, additions = [], []
@@ -148,7 +160,7 @@ def review(root):
                   'The Crop fits or settings changed during the report. Repeat the check.')
     assessed = expected.keys() | {a['combined_key'] for a in additions if 'combined_key' in a}
     return dict(enabled=settings['open'].get(sweep.STEP) is True, standalone=standalone, additions=additions,
-                other_planned_keys=sorted(records.keys() - assessed))
+                proposed_files_missing=missing, other_planned_keys=sorted(records.keys() - assessed))
 
 
 def _counts(items):
@@ -169,6 +181,12 @@ def show(result):
     print(f"Whole additions to review {len(result['additions'])} | {_counts(result['additions'])}")
     if result['other_planned_keys']:
         print(f"Other Crop fits in this run for separate review {len(result['other_planned_keys'])}")
+    held = result['proposed_files_missing']
+    if held is not None:
+        print(f'Proposed CPU requests | file and package checks passed {len(fits) - len(held)}/{len(fits)}. '
+              'Import and fit checks are separate.')
+        for reason, count in sorted(Counter(held.values()).items()):
+            print(f'  {count} proposed fits waiting | {reason}')
     print('Validation only. No settings, results or jobs changed.')
 
 

@@ -109,6 +109,21 @@ On [all five training splits](file:///Volumes/seagate/papers_ledger_20261216/led
 
 [117 local tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx346g.log). The coverage report accepts the ledger directory with `--run`. Add `--details` for individual keys, reasons, validation scores and times. The input check reads the training archive independently. The first ordinary check can proceed separately. Neither reader changes the live plan.
 
+### Files required by the Crop worker
+
+**31 December · private Mac ledger.** The proposed [worker check](../tests/experiments/papers/sweep_resources.py) looks for the required packages and verifies the encoder source files before taking a fit and again before starting it. This change has not been installed on ARC. The first raw QUANT fit uses no encoder source files.
+
+| Input | Standalone comparisons | Extra code |
+|---|---:|---|
+| 18 settings without a trained encoder | 540 | None |
+| TS2Vec, two settings | 60 | Six files under `KIRBY_TS2VEC_DIR` |
+| T-Loss | 30 | Three files in `UnsupervisedScalableRepresentationLearningTimeSeries` under `KIRBY_CROP_SOURCES` |
+| TST | 30 | Two files in `mvts_transformer` under `KIRBY_CROP_SOURCES` |
+
+In the [simulation](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347d.log), 540 fits passed without these sources and all 660 passed with them. A four-hour worker could take an eligible fit. With 11,099 seconds remaining it could take none. The limit is 10,800 seconds per fit with 300 seconds for setup and verification. The [191 checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347c.log) passed with no live change.
+
+Preserve explicit source paths. Otherwise the reader checks the Crop bundle’s `ts2vec` and `sources` directories under the grid data directory. It also recognises the archived `opssat_ad/ext/ts2vec` directory under the benchmarks directory. QUANT needs both aeon and PyTorch on CPU. Verify the actual installations and imports on ARC before release. No performance result or approval follows from detecting a package.
+
 ### Checks before the first Crop fits
 
 **30 December · private Mac check.** The [private copy](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/series_private_4eb27aab358b.tgz) reproduced all 660 proposed standalone CPU fit names and read the saved result for 200 trees. In the [test with four workers](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/release307c.log), each took a different fit. With 10,800 seconds left no new three-hour fit could start because setup and verification also require time. With four hours left all 660 were eligible before the first claim. The [files](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/assembly307.json) remain on the Mac. ARC later verified the [first request](#first-10800-second-key-on-arc) using its private key. The live ledger had zero initial fits at 01:28 UTC.
