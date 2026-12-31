@@ -29,6 +29,7 @@ C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
 CROP_CHECK = '86bad4130e2e4ee9937630d6a002ff457b9d6699'
 CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
 CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
+CROP_FIT = 'fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7'
 CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
 CROP_SESSION = 'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'
@@ -452,6 +453,61 @@ def _crop_files(folder, version=CROP_CHECK):
             raise ValueError(f'Check the private Crop file {name}. No fit started.')
 
 
+def crop_advice(head, cfg):
+    """Show the next check for Crop. A private fit never counts towards the live sweep."""
+    step, task = 'model_sweep', 'ucr_crop'
+    if step not in cfg and step not in cfg.get('open', {}):
+        return False
+    store = RUN.parent / ('checked_crop_' + CROP_CHECK)
+    try:
+        def snapshot():
+            ledger = json.loads((RUN / 'ledger.json').read_text())
+            entries = ledger['rows']
+            if (ledger['kind'] != 'papers' or ledger['root'] != str(RUN)
+                    or type(cfg['open'][step]) is not bool or not isinstance(cfg[step], dict)
+                    or cfg.get('worker_smoke') or cfg.get('paper3_smoke') or 'model_sweep_smoke' in cfg):
+                raise ValueError
+            return {k: r for k, r in entries.items() if k.startswith('sweep:') or r.get('kind') == step}
+
+        planned = snapshot()
+        if cfg != json.loads((RUN / 'RUN_SETTINGS.json').read_text()) or planned != snapshot():
+            raise ValueError
+        if set(planned) != {'sweep:' + name for name in cfg[step]}:
+            raise ValueError
+        opened = cfg['open'][step]
+        has_proof = (store / 'passed.json').is_file()
+        if not planned and not opened:
+            print('Crop | 0 fits in the December ledger')
+            if has_proof:
+                print('Check the saved ARC result in an interactive session before opening Crop')
+                print(command('crop'))
+            else:
+                print('Check one private Crop fit in a fresh four-hour ARC session with 4 CPUs and 16G')
+                print(command('crop-check'))
+            return has_proof and head not in CHECKED_WORKERS
+        if set(planned) == {'sweep:' + task} and head == CROP_CHECK and opened and has_proof:
+            item = planned['sweep:' + task]
+            planned_step, = item['stages']
+            if (item['dataset'] == task and item['kind'] == step and planned_step['name'] == step
+                    and list(planned_step['units']) == [CROP_FIT]):
+                fit = planned_step['units'][CROP_FIT]
+                state = fit['status']
+                if state not in ('pending', 'running', 'ok', 'failed', 'skipped'):
+                    raise ValueError
+                if state == 'failed' and fit.get('fit_limit_reached') is True:
+                    state = 'timed out'
+                print(f'Crop | 1 fit in the December ledger | recorded {state}')
+                if state not in ('running', 'pending'):
+                    print('Read the saved attempt in an interactive session')
+                    print(command('crop'))
+                return False
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        pass
+    print('Check initial fits in a free ARC interactive session before changing Crop')
+    print(command('crop-status'))
+    return False
+
+
 def crop_status():
     """Read saved fits and test the imports in a separate checkout. Never install this revision."""
     interactive(CROP_SESSION)
@@ -605,8 +661,11 @@ def main(argv=None):
         if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
             print('Check C01 on CDR L3 in a free ARC interactive session with at least 4 CPUs and 16G')
             print(command('c01-check'))
+        first_crop = crop_advice(head, cfg)
         if head not in CHECKED_WORKERS:
-            if idle(message):
+            if idle(message) and first_crop:
+                print('The Crop check above also checks the worker fixes for the earlier searches.')
+            elif idle(message):
                 print('If needed, request one interactive session from ARC login and wait for a node')
                 print(SESSION)
                 print('Inside the session, verify and install the reviewed worker with')

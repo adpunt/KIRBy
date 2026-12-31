@@ -479,6 +479,92 @@ def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch,
     assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
 
 
+@pytest.fixture
+def crop_counts(shell):
+    step = 'model_sweep'
+    option = {'searches': {'pruned': {'augmentation': ['capped', 'uncapped']}},
+              'open': {step: False}, step: {}}
+    record = {'root': str(arc.RUN), 'kind': 'papers', 'rows': {}}
+    proof = arc.RUN.parent / ('checked_crop_' + arc.CROP_CHECK) / 'passed.json'
+
+    def write(*, state=None, missing=False, timed=False):
+        if state:
+            option['open'][step] = True
+            option[step]['ucr_crop'] = {'fits': []}
+            item = {'status': state, 'fit_limit_reached': timed}
+            if not missing:
+                record['rows']['sweep:ucr_crop'] = {
+                    'dataset': 'ucr_crop', 'kind': step,
+                    'stages': [{'name': step, 'units': {arc.CROP_FIT: item}}]}
+        (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(option))
+        (arc.RUN / 'ledger.json').write_text(json.dumps(record))
+        return option
+
+    return write, proof, shell
+
+
+def test_default_status_distinguishes_a_private_fit_from_production(crop_counts, capsys):
+    write, proof, calls = crop_counts
+    write()
+    arc.main([])
+    out = capsys.readouterr().out
+    assert '0 fits in the December ledger' in out
+    assert arc.command('crop-check') in out.splitlines()
+    proof.parent.mkdir()
+    proof.write_text('{}')
+    arc.main([])
+    out = capsys.readouterr().out
+    assert '0 fits in the December ledger' in out
+    assert arc.command('crop') in out.splitlines()
+    assert 'crop-install' not in out and 'crop-check' not in out
+    assert len(calls) == 2 and all('--status' in c for c in calls)
+
+
+def test_crop_status_does_not_offer_an_earlier_installation_over_the_checked_fit(crop_counts, monkeypatch, capsys):
+    write, proof, _ = crop_counts
+    write()
+    proof.parent.mkdir()
+    proof.write_text('{}')
+    monkeypatch.setattr(arc, 'run', lambda *a, **k: 'Remaining | 0 confirmed active | 2 ready')
+    arc.main([])
+    lines = capsys.readouterr().out.splitlines()
+    assert arc.command('crop') in lines
+    assert all(arc.command(action) not in lines for action in ('install', 'crop-install'))
+
+
+@pytest.mark.parametrize('state,timed', [('pending', False), ('running', False), ('ok', False),
+                                         ('failed', False), ('failed', True), ('skipped', False)])
+def test_first_live_crop_fit_is_never_counted_as_a_private_fit(crop_counts, capsys, state, timed):
+    write, proof, calls = crop_counts
+    proof.parent.mkdir()
+    proof.write_text('{}')
+    cfg = write(state=state, timed=timed)
+    before = (arc.RUN / 'ledger.json').read_bytes()
+    assert arc.crop_advice(arc.CROP_CHECK, cfg) is False
+    out = capsys.readouterr().out
+    assert '1 fit in the December ledger | recorded ' + ('timed out' if timed else state) in out
+    assert (arc.command('crop') in out.splitlines()) == (state not in ('pending', 'running'))
+    assert 'crop-check' not in out and not calls
+    assert (arc.RUN / 'ledger.json').read_bytes() == before
+
+
+@pytest.mark.parametrize('mismatch', ['missing', 'changed', 'other', 'unknown'])
+def test_crop_advice_is_read_only_if_settings_and_plan_differ(crop_counts, capsys, mismatch):
+    write, proof, calls = crop_counts
+    proof.parent.mkdir()
+    proof.write_text('{}')
+    cfg = write(state='unknown' if mismatch == 'unknown' else 'pending', missing=mismatch == 'missing')
+    if mismatch == 'changed':
+        cfg['open']['model_sweep'] = False
+    if mismatch == 'other':
+        path = arc.RUN / 'ledger.json'
+        path.write_text(path.read_text().replace(arc.CROP_FIT, 'fit__' + '1' * 64))
+    assert arc.crop_advice(arc.CROP_CHECK, cfg) is False
+    out = capsys.readouterr().out.splitlines()
+    assert arc.command('crop-status') in out
+    assert not calls and arc.command('crop') not in out and arc.command('crop-check') not in out
+
+
 def test_independent_c01_opens_only_after_its_own_review(shell, monkeypatch, capsys):
     session(monkeypatch)
     monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
