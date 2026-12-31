@@ -77,6 +77,20 @@ The other 659 requests remain in the full comparison list. The 330 additions sti
 
 A separate ledger with Crop alone failed the audit because the 39 original tasks were missing. Preserve them when adding Crop. The [preview](crop_arc/first.py) counts a timeout only when the worker records the fit limit. A process can also exit with code 124 for a different reason.
 
+### Ordinary Crop fit with the 39 existing tasks
+
+**31 December · private Mac ledger.** [The first request](crop_arc/ordinary.py) added one CPU fit and preserved all 39 original tasks. The worker found the training file with the same directory structure as ARC and no dataset path supplied by the shell. It classified 1,046 of 1,439 correctly in 11.48 seconds. Six arrays matched the saved Mac check, including validation predictions and probabilities. A second session read the result and left the attempt count at one. [Local evidence](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx340a.log)
+
+**ARC check pending.** In a fresh four-hour ARC session with four CPUs and 16 GiB, paste this once.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 64a8075206e6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
+```
+
+The command reads the December sweep counts and the saved fit from job `14441923`. In a separate copy at `86bad4130e2e`, it checks all 660 proposed CPU requests and opens only the first fit in a private ledger. The first request has the agreed 10,800-second fit limit. The check can stop after 240 seconds and requires more than 3 hours 5 minutes available at the start. It compares the inputs, predictions and probabilities with the earlier ARC result. A repeat uses the recorded attempt even if reporting stopped.
+
+Only a verified request can be considered for the live ledger. Keep the remaining 659 requests and 330 pending additions separate. Leave selection and hybrid searches closed.
+
 ### Checks before the first Crop fits
 
 **30 December · private Mac check.** The [private copy](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/series_private_4eb27aab358b.tgz) reproduced all 660 proposed standalone CPU fit names and read the saved result for 200 trees. In the [test with four workers](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/release307c.log), each took a different fit. With 10,800 seconds left no new three-hour fit could start because setup and verification also require time. With four hours left all 660 were eligible before the first claim. The [files](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/assembly307.json) remain on the Mac. ARC later verified the [first request](#first-10800-second-key-on-arc) using its private key. The live ledger had zero initial fits at 01:28 UTC.

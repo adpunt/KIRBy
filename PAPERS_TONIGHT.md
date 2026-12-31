@@ -31,8 +31,10 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 16afc524b826:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 64a8075206e6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
+
+**[Check the first Crop fit](PAPERS_ARC_NEXT.md#first-crop-check-on-arc)** alongside the existing 39 tasks in a private ledger. Use a fresh four-hour session with four CPUs and 16 GiB. The Mac reader prints one command with `--next crop`.
 
 **[Check C01 on CDR L3](PAPERS_ARC_NEXT.md#check-c01-on-cdr-l3)** in one free ARC interactive session with 4 CPUs and 16 GiB. The Mac reader prints the command with `--next c01-check`. This checks all five folds independently of the active workers.
 

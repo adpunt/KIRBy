@@ -16,6 +16,8 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **31 December · Crop, ARC 14441923.** [The 200-tree QUANT check](crop.md#first-10800-second-key-on-arc) on fold 0 classified 1,046 of 1,439 validation samples correctly in 25.84 seconds. The 660 CPU requests matched the inventory and all five ordered splits. Only one diagnostic fit ran. The worker and saved fit each recorded 16 GiB. No production fits opened.
 
+**31 December · [ordinary Crop fit](crop.md#ordinary-crop-fit-with-the-39-existing-tasks).** The private Mac ledger retained all 39 original tasks and recorded one successful fit across two sessions. The [ARC check](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) is pending. The [worker code](https://github.com/adpunt/KIRBy/commit/86bad4130e2e4ee9937630d6a002ff457b9d6699) includes the Crop, LSST and RoBo6 adapters. Registration opens no fits.
+
 ### Crop, RoBo6 and BEANS bats on ARC
 
 **Step 4 handoffs received on 29 December.** [ARC job 14433229](../PAPER2_DATASETS/interactive.md#passed-on-server) used archive `45175fc7`. Review the named CPU fits only. Start with the Crop sequences. Startup memory for the workers is unverified. Later code, additional models and GPU fits still need their own checks. No task is released.
