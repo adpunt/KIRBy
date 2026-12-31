@@ -1030,10 +1030,11 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show 47af556e7a8d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show b67b0a94870a:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),
+        'status': ('Check the queue after submission', reader + ' counts'),
         'checks': ('Check Crop, C01 and Pruned scores together', reader + ' checks'),
         'scores': ('Verify Pruned scores and times', reader + ' scores'),
         'groups': ('Check the augmentation split', reader + ' groups'),
@@ -1231,13 +1232,8 @@ def next_check(where):
         return next_queue()
     if where == 'worker':
         where = 'all'
-    if where in ('all', 'queue', 'checks', 'scores', 'groups', 'crop', 'crop-status', 'c01-check'):
+    if where in ('all', 'queue', 'status', 'checks', 'scores', 'groups', 'crop', 'crop-status', 'c01-check'):
         print(_arc_command(where))
-        return
-    if where == 'status':
-        # Use the same validated program as the preview without submission arguments.
-        _, preview = _queue_commands()
-        print(preview.split(' --ahead ', 1)[0] + ' --status --track')
         return
     if where == 'distances':
         where = 'parallel'

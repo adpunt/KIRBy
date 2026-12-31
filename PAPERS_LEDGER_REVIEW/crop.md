@@ -84,7 +84,7 @@ A separate ledger with Crop alone failed the audit because the 39 original tasks
 **ARC check pending.** In a fresh four-hour ARC session with four CPUs and 16 GiB, paste this once.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 47af556e7a8d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show b67b0a94870a:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
 ```
 
 The command reads the December sweep counts and the saved fit from job `14441923`. In a separate copy at `86bad4130e2e`, it checks all 660 proposed CPU requests and opens only the first fit in a private ledger. The first request has the agreed 10,800-second fit limit. The check can stop after 240 seconds and requires more than 3 hours 5 minutes available at the start. It compares the inputs, predictions and probabilities with the earlier ARC result. A repeat uses the recorded attempt even if reporting stopped.
@@ -152,7 +152,7 @@ Preserve explicit source paths. Otherwise the reader checks the Crop bundle’s 
 In an ARC interactive CPU session, this command reads the December ledger and tests imports in a private copy. The command can run while existing workers are active. It cannot install a worker, change the plan or start fits. The [ordinary first fit](#ordinary-crop-fit-with-the-39-existing-tasks) has a separate check.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 47af556e7a8d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show b67b0a94870a:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
 ```
 
 Check the live count first. The 660 proposed fits can appear in the comparison even if none have entered the ledger. [Six import checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347f.log) passed on the Mac. ARC imports remain unverified.
