@@ -392,6 +392,41 @@ def test_old_inner_scores_select_once_per_fold_without_using_the_test_score():
                for key, values in folds.items())
 
 
+def test_october_heldout_scores_never_select_the_budget(tmp_path, capsys):
+    earlier = master.read_earlier(master.read_tasks())
+    folds = master.read_budget_choices(earlier)
+    by_model = [r['heldout_comparison'] for entries in folds.values() for r in entries
+                if r['heldout_comparison']]
+    second = [gain for _, _, gain in by_model if gain is not None]
+    assert len(by_model) == 25 and sum(gain > 0 for _, gain, _ in by_model) == 14
+    assert len(second) == 17 and sum(gain > 0 for gain in second) == 9
+    assert master.main(['--budget-winners']) == 0
+    assert 'by budget 8/13 · first and second hybrids with matching requests 4/7' in capsys.readouterr().out
+    assert master.main(['--budget-winners', 'logd']) == 0
+    output = capsys.readouterr().out
+    assert 'by budget 3/4 · first and second hybrids with matching requests 1/2' in output
+    assert 'by budget +0.006781 · first against second hybrid -0.007067' in output
+    key = ('logd', 1)
+    header, *data = master.EARLIER_CHOICES.read_text().splitlines()
+    index, = [i for i, line in enumerate(data) if line.startswith('logd\t1\tdnn\t')]
+    path = tmp_path / 'changed.tsv'
+
+    def change(field, value):
+        values = data[index].split('\t')
+        values[header.split('\t').index(field)] = value
+        path.write_text('\n'.join([header, *data[:index], '\t'.join(values), *data[index+1:]]))
+        return master.read_budget_choices(earlier, path)
+
+    changed = change('larger_heldout', '1.0')
+    assert master.budget_comparison(changed[key])[:3] == master.budget_comparison(folds[key])[:3]
+    assert master.budget_comparison(changed[key])[3][0]['requested'] == 4022
+    assert master.budget_comparison(changed[key])[3][0]['heldout_comparison'][1] < 0
+    for field, bad in [('first_heldout', 'nan'), ('smaller_budget', '500'),
+                       ('larger_width', '5000'), ('second_budget', '0')]:
+        with pytest.raises(ValueError, match='October'):
+            change(field, bad)
+
+
 def test_october_choices_reject_missing_or_inconsistent_evidence(tmp_path):
     earlier = master.read_earlier(master.read_tasks())
     path = tmp_path / 'first.tsv'

@@ -472,6 +472,39 @@ def read_earlier(tasks, path=EARLIER):
     return result, sources
 
 
+def _heldout_comparison(r, grid):
+    """Use the budget chosen on training samples. Keep both October fits separate."""
+    best = min if r['metric'] == 'rmse' else max
+    small = best(v for b, v in grid.items() if b <= 2000)
+    big = best(v for b, v in grid.items() if b > 2000)
+    error = 'Check the October C33 held-out comparison'
+    if small == best(small, big):
+        if r['smaller_budget']:
+            raise ValueError(error)
+        return None
+    # All the smaller winners in these comparisons are unique at four decimals.
+    smaller = [b for b, v in grid.items() if b <= 2000 and v == small]
+    larger = int(r['first_budget'])
+    second = int(r['second_budget'])
+    inner = float(r['second_inner'])
+    if (smaller != [int(r['smaller_budget'])] or larger <= 2000
+            or larger != int(r['selected_budget']) or grid[larger] != big
+            or not 0 < int(r['smaller_width']) <= smaller[0]
+            or not 0 < int(r['larger_width']) <= larger
+            or not 0 < int(r['second_width']) <= second or second not in grid
+            or not math.isfinite(inner) or best(grid[second], round(inner, 4)) != grid[second]):
+        raise ValueError(error)
+    scores = [float(r[name + '_heldout']) for name in ('smaller', 'larger', 'first', 'second')]
+    if not all(math.isfinite(v) for v in scores):
+        raise ValueError(error)
+    low_score, high_score, first_score, second_score = scores
+    sign = -1 if r['metric'] == 'rmse' else 1
+    # The second hybrid often has a different budget from the best smaller request.
+    other = (sign * (first_score - second_score)
+             if second == smaller[0] and round(inner, 4) == small else None)
+    return smaller[0], sign * (high_score - low_score), other
+
+
 def read_budget_choices(earlier, path=EARLIER_CHOICES):
     """Compare both first hybrids on the same training fold. Never rank by held-out score."""
     results, sources = earlier
@@ -506,7 +539,8 @@ def read_budget_choices(earlier, path=EARLIER_CHOICES):
                     or grid[requested] != grid[picked]):
                 raise ValueError(error)
             folds.setdefault((task, f), []).append(dict(r, score=score, grid=grid,
-                                                         requested=requested, used=used))
+                                                         requested=requested, used=used,
+                                                         heldout_comparison=_heldout_comparison(r, grid)))
     if expected or not folds:
         raise ValueError(error)
     return folds
@@ -624,6 +658,15 @@ def show_budget_choices(tasks, folds, only, *, with_plan=True):
     exact = any(5000 in entry['grid'] for key in comparisons for entry in folds[key])
     print(f'Of the larger wins, {fixed} selected 4,000 or 8,000.' +
           ('' if exact else ' No exact 5,000 request.'))
+    paired = [r['heldout_comparison'] for _, small, _, chosen in large for r in chosen
+              if r['grid'][r['heldout_comparison'][0]] == small]
+    if paired:
+        separate = [p[2] for p in paired if p[2] is not None]
+        print(f'Held-out improvements on those folds · by budget {sum(p[1] > 0 for p in paired)}/{len(paired)}'
+              + (f' · first and second hybrids with matching requests '
+                 f'{sum(g > 0 for g in separate)}/{len(separate)}' if separate else
+                 ' · no matching first and second hybrids'))
+        print('The two fits can differ. Only inner validation chose the winners.')
     fixed_wins = {4000: set(), 8000: set()}
     for key, (_, small, _, _) in comparisons.items():
         better = min if folds[key][0]['metric'] == 'rmse' else max
@@ -654,6 +697,12 @@ def show_budget_choices(tasks, folds, only, *, with_plan=True):
             if only != 'all':
                 print(f"    {r['allocation']} · {r['importance']} · internal evaluator {r['evaluator']} · "
                       f"{r['view_count']} views · step size {r['step_size']} · no augmentation")
+                if outcome == 'larger':
+                    smaller, gain, other = r['heldout_comparison']
+                    if r['grid'][smaller] == small:
+                        print(f'    Held-out gain against {smaller:,} · by budget {gain:+.6f} · ' +
+                              ('second hybrid does not match' if other is None else
+                               f'first against second hybrid {other:+.6f}'))
             if int(r['selected_budget']) != r['requested']:
                 print(f"    First hybrid and summary differ. Summary requested {int(r['selected_budget']):,}.")
     print('Lower RMSE and higher Spearman or AUROC win. Feature counts refer to the first hybrid.')

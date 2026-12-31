@@ -87,6 +87,24 @@ The comparison uses the first hybrid’s exact inner validation score to compare
 
 The other eight tasks with October records had no clear larger win across models. The Ginkgo Colloidal SVM selected 4,000 on fold 4, but the DNN at 142 scored higher. AbCoV KD LightGBM at 8,000 also lost to XGBoost at 2,000. Held-out scores below describe separate comparisons and never decide a winner.
 
+### Did larger requests improve held-out predictions?
+
+**October only.** Among the 13 folds where a larger request won on inner validation across models, the separate fits at each budget improved on eight. The first and second hybrids gave a direct comparison on seven folds. Four improved. The two comparisons overlap.
+
+| Task | Improved in the separate fits at each budget | Improved among matching first and second hybrids |
+|---|---:|---:|
+| AbAgym EGFR | 2 of 3 | 2 of 2 |
+| LogD | 3 of 4 | 1 of 2 |
+| hERG blocking | 1 of 3 | 1 of 2 |
+| Caco-2 | 2 of 2 | No matching pair |
+| hERG Ki | 0 of 1 | 0 of 1 |
+
+The [training scores](c33_choices.tsv) identify the model and requests on each fold. For all 13 the same downstream model won both above and up to 2,000. Compare the held-out scores for those two requests within each set of fits. Use the second hybrid only when its request and logged inner score match the best smaller request. On six folds the second hybrid also requested more than 2,000. On LogD fold 1, asking for 4,022 instead of 2,000 reduced RMSE by 0.006781 in the separate fits, but increased it by 0.007067 in the two ranked hybrids. [Keep both results](#can-the-two-october-records-be-combined).
+
+Some experiments ask for the best hybrid for each downstream model. Counting each model separately gives 25 larger wins in 122 comparisons, four ties and 93 smaller wins. Held-out scores improved in 14 of those 25 separate fits and nine of 17 matched first and second hybrids. The terminal reader checks the training choices before reporting either gain.
+
+Use these results to judge the uncertainty in the earlier comparison. Keep the proposed shortlist based on the training scores. Choose budgets for the new predictions on the current training fold only.
+
 ### Why would 4,000 and 8,000 miss a winner?
 
 Each line describes the best DNN on LogD outer fold 3 in October at one requested budget. Lower inner validation RMSE wins. The best smaller budget across the DNN and SVM was 2,000.
@@ -239,6 +257,8 @@ Across the 13 tasks, 2,940 of [8,705 logged configurations with scores](c33_logg
 ### Can the two October records be combined?
 
 Keep the [per-budget scores and the separate rebuild](c33_rebuilds.tsv) apart. The budget selected across all requests matched the first hybrid's budget in 120 of 122 cases. Among those 120, the feature count differed in 39 and the held-out score differed by more than 0.00001 in 111. The files lack enough detail to establish identical settings. Use the October comparison to identify promising tasks. Keep selection for each new fold on its training samples.
+
+There is a difference in how the two fits can divide a budget. In the October source at `a024641a`, `_standard_selection_fold` passes the blueprint’s representation scores to `build_fold_hybrid`. The per-budget fit in `nested_cv_evaluate` calls `apply_blueprint`, which recomputes the allocation scores on the training samples. The archived files lack the exact source revision and selected features needed to confirm the cause on any given fold. The [prediction check](../tests/experiments/papers/budget_blueprints.py) now verifies the rebuilt features before a winner can supply a prediction.
 
 On 29 December the same two paths on one artificial fold produced identical features and the same SVM RMSE of 0.640903. Both used 14 of 20 requested features. The difference in the older records remains unexplained (`c33rebuild134a.log`).
 

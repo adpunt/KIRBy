@@ -501,6 +501,8 @@ The last detailed paper reports showed no verified production experiment results
 
 **Which larger requests won?** On October inner validation across models, a budget above 2,000 won on 13 of 61 folds. LogD won four, hERG blocking three, AbAgym EGFR three, Caco-2 two and hERG Ki one. One further fold tied at the logged precision. Use `--budget-winners` for each fold or `--budget-winners logd` for all LogD settings. Exact 5,000-feature scores and times are unmeasured.
 
+**[Held-out predictions](PAPERS_LEDGER_REVIEW/budgets.md#did-larger-requests-improve-held-out-predictions).** Of those 13 larger wins, eight improved in the separate fits at each budget. Seven folds also saved the winning smaller request as the second hybrid. Four of those seven improved. The comparisons disagree on LogD fold 1. Only training scores may choose the hybrid.
+
 **AbAgym EGFR.** The December SVM gained 0.01125 Spearman from 1,000 to 2,000. Across five folds the same settings took 264 extra seconds. Three October folds selected 4,000 or 8,000. Ginkgo Colloidal gained 0.00564 Spearman at an additional 64 seconds in December. Its October SVM at 4,000 lost to the DNN at 142 on fold 4.
 
 **RLM.** The SVM improved on four of four folds. Mean RMSE fell by 0.00122 (0.25%). Scoring the same SVM settings took an extra 1 h 29 min. Check C33 at 4,884 before considering an exact 5,000 request.
