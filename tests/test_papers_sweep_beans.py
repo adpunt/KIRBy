@@ -254,3 +254,52 @@ def test_fitted_narrow_inputs_require_an_intact_addition(tmp_path, monkeypatch, 
     note.write_text(note.read_text() + ' ')
     result, = (r for r in sweep.comparison(tmp_path, VEC, cfg) if r['unit'] == key)
     assert result['status'] == 'invalid' and 'evidence changed' in result['error']
+
+
+@pytest.mark.parametrize('method', ['node', 'cpu', 'explicit'])
+def test_memory_from_the_actual_fit_process(method, monkeypatch):
+    from experiments.beans import fit
+    for var in ('SLURM_MEM_PER_NODE', 'SLURM_MEM_PER_CPU', 'SLURM_CPUS_ON_NODE'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('SLURM_JOB_ID', '987654')
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'arc')
+    monkeypatch.setenv('KIRBY_JOB_MEMORY_GB', '16')
+    if method == 'node':
+        monkeypatch.setenv('SLURM_MEM_PER_NODE', '16384')
+    if method == 'cpu':
+        monkeypatch.setenv('SLURM_MEM_PER_CPU', '4096')
+        monkeypatch.setenv('SLURM_CPUS_ON_NODE', '4')
+    snapshot = fit.allocation()
+    result = {'allocation': snapshot}
+    host, env = snapshot['host'], snapshot['environment']
+    src = sweep_beans.check_job(result, '987654', 16, host)
+    assert src == {'cpu': 'SLURM_MEM_PER_CPU', 'node': 'SLURM_MEM_PER_NODE',
+                   'explicit': 'KIRBY_JOB_MEMORY_GB'}[method]
+    with pytest.raises(ValueError, match='job and host'):
+        sweep_beans.check_job(result, '999999', 16, host)
+    with pytest.raises(ValueError, match='job and host'):
+        sweep_beans.check_job(result, '987654', 16, 'different-' + host)
+    with pytest.raises(ValueError, match='memory'):
+        sweep_beans.check_job(result, '987654', 64, host)
+    env['KIRBY_JOB_MEMORY_GB'] = '32'
+    with pytest.raises(ValueError, match='memory'):
+        sweep_beans.check_job(result, '987654', 16, host)
+    env.update(SLURM_MEM_PER_NODE=None, SLURM_MEM_PER_CPU=None, KIRBY_JOB_MEMORY_GB=None)
+    with pytest.raises(ValueError, match='memory'):
+        sweep_beans.check_job(result, '987654', 16, host)
+
+
+def test_refuse_changed_published_result_and_linked_evidence(tmp_path, monkeypatch):
+    from experiments.beans import evidence
+    calls, cfg, fits = _saved_plan(tmp_path, SEQ, monkeypatch)
+    key, spec = next(iter(fits.items()))
+    path = _save(tmp_path, SEQ, key, spec, calls)
+    published = json.loads(path.read_text())
+    assert evidence.read(path, calls, spec, published=published) == {'features_used': 20}
+    with pytest.raises(ValueError, match='result changed'):
+        evidence.read(path, calls, spec, published=dict(published, seconds=9))
+    item = path.parent / 'evidence' / key / 'attempt_1' / 'details.json'
+    saved = item.rename(tmp_path / 'copied.json')
+    item.symlink_to(saved)
+    with pytest.raises(ValueError, match='local BEANS prediction'):
+        evidence.read(path, calls, spec)

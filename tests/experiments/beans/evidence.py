@@ -1,4 +1,5 @@
 """Read a completed BEANS measurement, including the fitted width, without fitting again."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -86,26 +87,34 @@ def verify_inputs(spec, details):
     return report
 
 
-def read(path, calls, planned):
+def read(path, calls, planned, *, with_details=False, published=None):
     """For the ledger owner to call from the shared measurement check."""
     from experiments.papers import model_sweep
     path = Path(path)
+    require(not path.is_symlink(), "Expected a local BEANS result")
     result = json.loads(path.read_text())
+    require(published is None or data.encode(result) == data.encode(published),
+            "BEANS result changed during verification")
     task, spec = result["task"], result["spec"]
     require(task in catalog.KINDS and data.encode(spec) == data.encode(planned),
             "BEANS result differs from the planned measurement")
     model_sweep._check(result, task, path.stem, planned)
     root = path.parent / "evidence" / path.stem
+    require(root.resolve() == root.absolute(), "Expected local BEANS evidence")
     matches = []
     for file in root.glob("*/attempt.json"):
+        require(not file.is_symlink() and not file.parent.is_symlink(), "Expected local BEANS attempts")
         item = json.loads(file.read_text())
         if (item["status"] == "ok" and item["unit"] == path.stem and item["task"] == task
                 and item["seconds"] == result["seconds"] and item["spec_sha256"] == data.digest(spec)):
             matches.append((file.with_name("details.json"), item["details_sha256"]))
     require(len(matches) == 1, "Missing or ambiguous successful BEANS measurement")
     detail_path, digest = matches[0]
-    require(data.checksum(detail_path) == digest, "BEANS prediction evidence changed")
-    details = json.loads(detail_path.read_text())
+    require(not detail_path.is_symlink(), "Expected local BEANS prediction evidence")
+    content = detail_path.read_bytes()
+    require(hashlib.sha256(content).hexdigest() == digest, "BEANS prediction evidence changed")
+    details = json.loads(content)
     require(fit.score(details, spec, calls) == details["accuracy"] == result["heldout_score"],
             "BEANS accuracy differs from the saved predictions")
-    return verify_inputs(spec, details)
+    report = verify_inputs(spec, details)
+    return (report, details) if with_details else report

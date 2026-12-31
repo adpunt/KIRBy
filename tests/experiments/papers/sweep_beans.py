@@ -1,6 +1,5 @@
 """Match the recorded BEANS predictions and both inputs to their own validation fits."""
-import hashlib
-import json
+import math
 import re
 
 from . import model_sweep as sweep, sweep_inventory as inventory
@@ -59,27 +58,26 @@ def check_plan(task, fits, links, views, *, selection):
                 raise ValueError(f"Check the independent starting input for {item['name']}")
 
 
-def _read_inputs(path, result):
-    """Find only the successful attempt responsible for the published score."""
-    folder = path.parent / 'evidence' / path.stem
-    if folder.resolve() != folder.absolute() or path.is_symlink():
-        raise ValueError('Expected local BEANS evidence')
-    matches = []
-    for note in folder.glob('*/attempt.json'):
-        if note.is_symlink() or note.parent.is_symlink():
-            raise ValueError('Expected local BEANS attempts')
-        saved = json.loads(note.read_bytes())
-        if (saved['status'] == 'ok' and saved['unit'] == path.stem and saved['task'] == result['task']
-                and saved['seconds'] == result['seconds']
-                and saved['spec_sha256'] == inventory._digest(result['spec'])):
-            matches.append((note.with_name('details.json'), saved['details_sha256']))
-    if len(matches) != 1 or matches[0][0].is_symlink():
-        raise ValueError('Check the successful BEANS attempt')
-    file, expected = matches[0]
-    content = file.read_bytes()
-    if hashlib.sha256(content).hexdigest() != expected or json.loads(path.read_bytes()) != result:
-        raise ValueError('BEANS evidence changed during verification')
-    return json.loads(content)
+def check_job(details, job, memory, host):
+    """Check the job and memory saved inside the fit against the worker allocation."""
+    assigned = details['allocation']
+    env = assigned['environment']
+    if (assigned['host'] != host or env['SLURM_CLUSTER_NAME'] != 'arc'
+            or not job or env['SLURM_JOB_ID'] != job or not math.isfinite(memory) or memory <= 0):
+        raise ValueError('Check the BEANS fit job and host')
+    limits = []
+    if env['SLURM_MEM_PER_NODE']:
+        limits.append((float(env['SLURM_MEM_PER_NODE']) / 1024, 'SLURM_MEM_PER_NODE'))
+    if env['SLURM_MEM_PER_CPU']:
+        per_cpu, cpus = float(env['SLURM_MEM_PER_CPU']), int(env['SLURM_CPUS_ON_NODE'] or 0)
+        if per_cpu <= 0 or cpus <= 0:
+            raise ValueError('Check the BEANS memory per CPU and allocated CPU count')
+        limits.append((per_cpu * cpus / 1024, 'SLURM_MEM_PER_CPU'))
+    if env['KIRBY_JOB_MEMORY_GB']:
+        limits.append((float(env['KIRBY_JOB_MEMORY_GB']), 'KIRBY_JOB_MEMORY_GB'))
+    if not limits or any(limit != memory for limit, _ in limits):
+        raise ValueError('Check the BEANS fit memory against the allocation')
+    return limits[0][1]
 
 
 def _signature(batch):
@@ -118,8 +116,7 @@ def read(review, result):
         raise ValueError('Check the BEANS fit time against its limit')
     if review.values is None:
         review.values = data.load()
-    checked = evidence.read(path, review.values, spec)
-    details = _read_inputs(path, result)
+    checked, details = evidence.read(path, review.values, spec, with_details=True, published=result)
     batch = details['input']
     start = inventory.view_id(spec)
     measurements = {start: batch}

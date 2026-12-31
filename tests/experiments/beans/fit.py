@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import socket
 import subprocess
 import sys
 import time
@@ -79,6 +80,13 @@ def evaluate(spec, calls):
     return details
 
 
+def allocation():
+    """Record only the allocation visible to the process fitting the classifier."""
+    names = ("SLURM_JOB_ID", "SLURM_CLUSTER_NAME", "SLURM_MEM_PER_NODE", "SLURM_MEM_PER_CPU",
+             "SLURM_CPUS_ON_NODE", "KIRBY_JOB_MEMORY_GB")
+    return dict(host=socket.gethostname().split(".")[0], environment={k: os.environ.get(k) for k in names})
+
+
 def measure(task, spec, path):
     from experiments.papers.beans_sweep import check_spec
     check_spec(task, spec)
@@ -90,7 +98,9 @@ def measure(task, spec, path):
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
             continue
+    assigned = allocation()
     details = evaluate(spec, data.load())
+    details["allocation"] = assigned
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     details.update(versions=versions, python=sys.version, peak_rss_bytes=rss if sys.platform == "darwin" else 1024*rss)
     _write(path, details)
