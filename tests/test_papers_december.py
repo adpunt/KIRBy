@@ -734,7 +734,7 @@ def test_crop_uses_only_the_checked_private_code(shell, monkeypatch, changed):
 
 
 @pytest.mark.parametrize('changed', [None, 'availability.py', 'coverage.py', 'requests.json'])
-def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch, changed):
+def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch, capsys, changed):
     with pytest.raises(ValueError, match='cpus-per-task=4 --mem=16G'):
         arc.main(['crop-status'])
     session(monkeypatch)
@@ -764,7 +764,16 @@ def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch,
 
     monkeypatch.setattr(arc, 'git', git)
     monkeypatch.setattr(arc, 'private_copy', lambda version: folder if version == arc.CROP_STATUS else pytest.fail())
-    monkeypatch.setattr(arc, 'run', lambda args, **options: calls.append((args, options)))
+
+    def read_only(args, **options):
+        log = options.pop('log')
+        calls.append((args, options))
+        log.write('private import details with hundreds of unrelated messages\n' * 500)
+        log.write('Crop sequences | shared switch closed | standalone fits proposed 330 | unplanned 330\n')
+        log.write('Whole additions to review 330 | unplanned 330\n')
+        log.write('Imports passed | QUANT\n')
+
+    monkeypatch.setattr(arc, 'run', read_only)
     if changed:
         with pytest.raises(ValueError, match='private Crop file'):
             arc.main(['crop-status'])
@@ -773,8 +782,42 @@ def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch,
         arc.main(['crop-status'])
         assert set(verified) == set(names)
         assert calls == [([*arc.PY, '-m', 'PAPERS_LEDGER_REVIEW.crop_arc.availability', arc.CROP_STATUS],
-                          dict(folder=folder, read_error=True))]
+                          dict(folder=folder))]
+        out = capsys.readouterr().out
+        assert 'Read-only Crop check' in out and 'Crop check complete' in out
+        assert 'Imports passed | QUANT' in out and 'private import details' not in out
+        assert len(out.splitlines()) <= 9
+        report, = arc.RUN.parent.glob('crop_status_*.log')
+        assert report.read_text().count('private import details') == 500
+        assert str(report) in out
     assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
+
+
+@pytest.mark.parametrize('stop', ['interrupt', 'terminated', 'imports', 'incomplete'])
+def test_crop_status_stops_without_starting_work(shell, monkeypatch, capsys, stop):
+    session(monkeypatch)
+    folder = arc.RUN.parent / ('preview_' + arc.CROP_STATUS)
+    monkeypatch.setattr(arc, 'private_copy', lambda revision: folder)
+    monkeypatch.setattr(arc, '_crop_files', lambda *args: None)
+
+    def read_only(args, **options):
+        assert 'Read-only Crop check' in capsys.readouterr().out
+        assert args[2:] == ['-m', 'PAPERS_LEDGER_REVIEW.crop_arc.availability', arc.CROP_STATUS]
+        options['log'].write('Private diagnostic only\n' * 500)
+        if stop == 'interrupt':
+            raise KeyboardInterrupt()
+        if stop != 'incomplete':
+            raise subprocess.CalledProcessError(-2 if stop == 'terminated' else 1, args)
+
+    monkeypatch.setattr(arc, 'run', read_only)
+    with pytest.raises(ValueError, match='No jobs or ledger settings changed') as error:
+        arc.main(['crop-status'])
+    assert ('interrupted' in str(error.value)) == (stop in ('interrupt', 'terminated'))
+    out, err = capsys.readouterr()
+    assert 'Crop check complete' not in out and 'Private diagnostic' not in out + err
+    assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
+    report, = arc.RUN.parent.glob('crop_status_*.log')
+    assert report.read_text().count('Private diagnostic') == 500
 
 
 @pytest.mark.parametrize('changed', [False, True])
@@ -1400,14 +1443,17 @@ def test_crop_keeps_active_worker_and_stops_on_incomplete_proof(crop_release, ca
         arc.main(['crop', state.token])
 
 
-def test_crop_checks_again_before_installation_and_requires_id_to_start(crop_release, capsys):
+def test_crop_checks_again_before_installation_and_requires_id_to_add(crop_release, capsys):
     state = crop_release
     arc.main(['crop'])
     assert state.calls == ['check', 'status']
     assert arc.command('crop-install') in capsys.readouterr().out
     arc.main(['crop-install'])
     assert state.calls[2:] == ['check', 'status', 'status', 'install', 'preview']
-    assert arc.command('crop', state.token) in capsys.readouterr().out
+    preview = capsys.readouterr().out
+    assert arc.command('crop', state.token) in preview
+    assert 'let the ledger allocate it to a general worker' in preview
+    assert 'run it here' not in preview
     state.calls.clear()
     arc.main(['crop-install'])
     capsys.readouterr()

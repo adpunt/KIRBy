@@ -28,7 +28,7 @@ BEFORE_MEMORY_CHECK = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
 WORKER = 'c9547b2583a91ce9dcc743997d6ec72b9fd46394'
 C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
 CROP_CHECK = '86bad4130e2e4ee9937630d6a002ff457b9d6699'
-CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
+CROP_RELEASE = '7a050fbd11f17d940eacf4badde3dfd5d20c826b'
 CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
 BEANS_CHECK = '4fbaa0cc11f26daad8a3b807b6e718618bbb3538'
 CROP_FIT = 'fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7'
@@ -768,11 +768,39 @@ def check_beans():
 
 
 def crop_status():
-    """Read saved fits and test the imports in a separate checkout. Never install this revision."""
+    """Read fits and check imports privately. Keep the full report off the terminal."""
     interactive(CROP_SESSION)
-    folder = private_copy(CROP_STATUS)
-    _crop_files(folder, CROP_STATUS)
-    run([*PY, '-m', 'PAPERS_LEDGER_REVIEW.crop_arc.availability', CROP_STATUS], folder=folder, read_error=True)
+    with tempfile.NamedTemporaryFile('w', prefix='crop_status_', suffix='.log',
+                                     dir=RUN.parent, delete=False) as log:
+        path = Path(log.name)
+        print('Read-only Crop check. No jobs will change.', flush=True)
+        print('Private report |', path, flush=True)
+        try:
+            folder = private_copy(CROP_STATUS)
+            _crop_files(folder, CROP_STATUS)
+            print('Reading saved fits and checking packages', flush=True)
+            run([*PY, '-m', 'PAPERS_LEDGER_REVIEW.crop_arc.availability', CROP_STATUS],
+                folder=folder, log=log)
+        except KeyboardInterrupt:
+            raise ValueError('Crop check interrupted. No jobs or ledger settings changed.') from None
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode in (-2, 130):
+                raise ValueError('Crop check interrupted. No jobs or ledger settings changed.') from None
+            raise ValueError(f'Crop check incomplete. See {path}. No jobs or ledger settings changed.') from None
+    summary = {}
+    markers = ('Crop sequences |', 'Whole additions to review ', 'Other Crop fits in this run ',
+               'Proposed CPU requests |', 'Imports passed |')
+    with path.open(errors='replace') as report:
+        for line in report:
+            for marker in markers:
+                if line.startswith(marker):
+                    summary[marker] = line.strip()[:160]
+    if not all(k in summary for k in ('Crop sequences |', 'Whole additions to review ', 'Imports passed |')):
+        raise ValueError(f'Incomplete Crop report. See {path}. No jobs or ledger settings changed.')
+    for marker in markers:
+        if marker in summary:
+            print(summary[marker])
+    print('Crop check complete. No jobs or ledger settings changed.')
 
 
 def check_crop():
@@ -823,7 +851,7 @@ def crop_request(head, token=None, *, update=False):
         return
     ids = re.findall(r'^Preview only \| ([a-f0-9]{20}) \| no changes or submissions$', result, re.M)
     if len(ids) == 1:
-        print('To open just this fit and run it here if over 3 h 5 min remain')
+        print('To add one pending fit and let the ledger allocate it to a general worker')
         print(command('crop', ids[0]))
 
 
