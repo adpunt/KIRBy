@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Similarity in two nucleotide training folds
+
+A2 and G in progress. [H3K27me3 and promoter TATA](../PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) each had one training split where the first part contained only one chromosome. All 19 similarity scores were undefined there. On the first part with at least two chromosomes, all 19 scores were finite and all 81 pairs could divide ten features. These Mac checks address feature allocation only. The [ARC reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) compares the saved labels, groups, folds and ordered features. [149 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx350d.log) passed. Only H3K27me3 has a reported failure on ARC. The split choice remains open. No change to search settings or retries.
+
 ## 31 December 2026 · BEANS CPU checks
 
 A2 and G in progress. [Registration](../PAPERS_LEDGER_REVIEW/beans.md) now covers both BEANS tasks. The seven diagnostic fits passed with simulated job and memory on the Mac. A repeat read the saved fits without altering any of the 102 files. The [141 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx349f.log) covered interactive work, private ledgers, BEANS and installation. [100 checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx349g.log) covered the December commands and diagnostic requests. The [ARC command](../PAPERS_LEDGER_REVIEW/beans.md#arc-interactive-check) uses the archived calls in an isolated checkout. The live installation choices are unchanged. Both tasks await ARC verification. No server commands or live changes.
