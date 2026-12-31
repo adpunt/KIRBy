@@ -31,7 +31,7 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 054ce5b4b88e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 47af556e7a8d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 **[One interactive session for Crop, C01 and Pruned scores](PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together).** Use a fresh four-hour ARC allocation with 4 CPUs and 16 GiB. The Mac reader prints the command with `--next checks`. Successful checks keep their saved fits. A separate command is needed for installation or release.
