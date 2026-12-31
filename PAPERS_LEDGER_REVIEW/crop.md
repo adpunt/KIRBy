@@ -84,7 +84,7 @@ A separate ledger with Crop alone failed the audit because the 39 original tasks
 **ARC check pending.** In a fresh four-hour ARC session with four CPUs and 16 GiB, paste this once.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 4fc73aa47940:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show aa337b9cc402:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
 ```
 
 The command reads the December sweep counts and the saved fit from job `14441923`. In a separate copy at `86bad4130e2e`, it checks all 660 proposed CPU requests and opens only the first fit in a private ledger. The first request has the agreed 10,800-second fit limit. The check can stop after 240 seconds and requires more than 3 hours 5 minutes available at the start. It compares the inputs, predictions and probabilities with the earlier ARC result. A repeat uses the recorded attempt even if reporting stopped.
@@ -92,6 +92,8 @@ The command reads the December sweep counts and the saved fit from job `14441923
 Only a verified request can be considered for the live ledger. Keep the remaining 659 requests and 330 pending additions separate. Leave selection and hybrid searches closed.
 
 ### Adding the first checked Crop request
+
+**Why Crop waits for the worker update.** The [same private Mac ledger](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx353b.log) contained 39 prediction tasks and one verified Crop fit. Version `1e8bd145` could not read the ledger because Crop was absent from the registry. The proposed `86bad413` verified the saved fit. All 11 files were unchanged. The [combined check](../PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together) can run alongside the earlier workers.
 
 **31 December · ARC verification pending.** The [December command](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) checks the private result and the current workers. An earlier worker must finish before the checkout changes. After installation the preview lists the settings. Only its matching command adds the proposed fit. No comparison, other fit or hybrid search opens.
 
@@ -129,7 +131,7 @@ Preserve explicit source paths. Otherwise the reader checks the Crop bundle’s 
 In an ARC interactive CPU session, this command reads the December ledger and tests imports in a private copy. The command can run while existing workers are active. It cannot install a worker, change the plan or start fits. The [ordinary first fit](#ordinary-crop-fit-with-the-39-existing-tasks) has a separate check.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 4fc73aa47940:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show aa337b9cc402:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
 ```
 
 Check the live count first. The 660 proposed fits can appear in the comparison even if none have entered the ledger. [Six import checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347f.log) passed on the Mac. ARC imports remain unverified.

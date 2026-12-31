@@ -981,10 +981,11 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show 4fc73aa47940:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show aa337b9cc402:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),
+        'checks': ('Check Crop, C01 and Pruned scores together', reader + ' checks'),
         'scores': ('Verify Pruned scores and times', reader + ' scores'),
         'groups': ('Check the augmentation split', reader + ' groups'),
         'c01-check': ('Check C01 on CDR L3', reader + ' c01-check'),
@@ -1181,7 +1182,7 @@ def next_check(where):
         return next_queue()
     if where == 'worker':
         where = 'all'
-    if where in ('all', 'queue', 'scores', 'groups', 'crop', 'crop-status', 'c01-check'):
+    if where in ('all', 'queue', 'checks', 'scores', 'groups', 'crop', 'crop-status', 'c01-check'):
         print(_arc_command(where))
         return
     if where == 'status':
@@ -1285,8 +1286,8 @@ def main(argv=None):
     group.add_argument('--next', nargs='?', const='all', choices=(
         'both', 'all', 'mac', 'login', 'node', 'queue', 'ahead', 'status', 'distances', 'additions',
         'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'saved', 'live',
-        'c33', 'times', 'crop', 'crop-status', 'groups', 'scores', 'c01-check'),
-                       help='ARC ledger (worker), 29 December check (saved), Crop imports (crop-status), terminal copy (sessions), '
+        'c33', 'times', 'crop', 'crop-status', 'groups', 'checks', 'scores', 'c01-check'),
+                       help='ARC ledger (worker), combined private checks (checks), 29 December check (saved), Crop imports (crop-status), terminal copy (sessions), '
                             'live ledger sessions (live), private Crop check (crop), augmentation split (groups), C33 preview (c33), verified Pruned results (scores), current original timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
                             'demand (queue), advance jobs (ahead) or both previews (both)')
     group.add_argument('--run', type=Path, help='compare a saved Papers plan with this checklist')

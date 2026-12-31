@@ -31,12 +31,10 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 4fc73aa47940:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show aa337b9cc402:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
-**[Check the first Crop fit](PAPERS_ARC_NEXT.md#first-crop-check-on-arc)** in a fresh four-hour session with four CPUs and 16 GiB. Use `--next crop` on the Mac. The ARC command checks one fit privately and prints the next command. The December ledger needs the ordinary ARC check and a worker update before the fit can open.
-
-**[Check C01 on CDR L3](PAPERS_ARC_NEXT.md#check-c01-on-cdr-l3)** in one free ARC interactive session with 4 CPUs and 16 GiB. The Mac reader prints the command with `--next c01-check`. This checks all five folds independently of the active workers.
+**[One interactive session for Crop, C01 and Pruned scores](PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together).** Use a fresh four-hour ARC allocation with 4 CPUs and 16 GiB. The Mac reader prints the command with `--next checks`. Successful checks keep their saved fits. A separate command is needed for installation or release.
 
 **[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. Use a free session for the private C01 check.
 
