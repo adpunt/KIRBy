@@ -124,6 +124,16 @@ In the [simulation](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks
 
 Preserve explicit source paths. Otherwise the reader checks the Crop bundle’s `ts2vec` and `sources` directories under the grid data directory. It also recognises the archived `opssat_ad/ext/ts2vec` directory under the benchmarks directory. QUANT needs both aeon and PyTorch on CPU. Verify the actual installations and imports on ARC before release. No performance result or approval follows from detecting a package.
 
+### Optional Crop status on ARC
+
+In an ARC interactive CPU session, this command reads the December ledger and tests imports in a private copy. The command can run while existing workers are active. It cannot install a worker, change the plan or start fits. The [ordinary first fit](#ordinary-crop-fit-with-the-39-existing-tasks) has a separate check.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 2e5408965f26:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
+```
+
+Check the live count first. The 660 proposed fits can appear in the comparison even if none have entered the ledger. [Six import checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347f.log) passed on the Mac. ARC imports remain unverified.
+
 ### Checks before the first Crop fits
 
 **30 December · private Mac check.** The [private copy](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/series_private_4eb27aab358b.tgz) reproduced all 660 proposed standalone CPU fit names and read the saved result for 200 trees. In the [test with four workers](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/release307c.log), each took a different fit. With 10,800 seconds left no new three-hour fit could start because setup and verification also require time. With four hours left all 660 were eligible before the first claim. The [files](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/assembly307.json) remain on the Mac. ARC later verified the [first request](#first-10800-second-key-on-arc) using its private key. The live ledger had zero initial fits at 01:28 UTC.
