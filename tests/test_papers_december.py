@@ -314,13 +314,56 @@ def test_queue_prints_one_command_for_the_current_request_only(shell, monkeypatc
 
 
 @pytest.mark.parametrize('version', [arc.OLD, arc.WORKER])
+def test_advance_preview_keeps_requested_count_without_printing_job_ids(shell, monkeypatch, capsys, version):
+    monkeypatch.setattr(arc, 'revision', lambda: version)
+    ids = ', '.join(str(j) for j in range(14400000, 14400500))
+    token = 'abcd1234abcd1234'
+    pending = 'Held by user on this run, excluded from waiting | ' + ids + '\n'
+    advance = ('Advance jobs of at least 2-00:00:00 | 39 requested | '
+               '37 already waiting beyond ready work | 2 to add\n')
+    warning = 'Advance jobs can start before the next work opens and leave without a calculation.\n'
+    totals = ('375 waiting ARC jobs | 338 ready calculations | 0 uncovered | '
+              'longer jobs needed 0 | 306 without matching times\n')
+    line = '2 jobs on arc medium, 2-00:00:00, 8 CPUs, 64G, estimated start unknown\n'
+
+    def preview(args, **options):
+        shell.append(args)
+        assert args[-6:] == ['--ahead', '39', '--time', '2-00:00:00', '--longer', '3-00:00:00']
+        assert '--preview-id' not in args and ('--dry-run' in args) == (version != arc.OLD)
+        assert options == dict(capture=True, silent=True, read_error=True)
+        return (pending + totals + advance + warning + line) * 20 + (
+            f'Preview only | 2 additional ARC jobs | --preview-id {token}\n')
+
+    monkeypatch.setattr(arc, 'run', preview)
+    arc.main(['queue', '--ahead', '39'])
+    output = capsys.readouterr().out
+    assert len(shell) == 1
+    assert len(output.splitlines()) == 8 and '14400000' not in output
+    assert output.startswith(totals + advance + warning + line)
+    assert arc.command('queue', '--ahead', '39', '--preview-id', token) in output
+    assert output.endswith(arc.command('queue', '--ahead', '39') + '\n')
+
+
+@pytest.mark.parametrize('bad', [['status', '--ahead', '1'], ['queue', '--ahead', '-1'],
+                                 ['queue', '--ahead', 'two'], ['queue', '--ahead', '1,2'],
+                                 ['counts', '--ahead', '0'], ['allocation', '--ahead', '39']])
+def test_reject_invalid_advance_requests_before_checking_slurm(shell, bad):
+    with pytest.raises(SystemExit):
+        arc.main(bad)
+    assert not shell
+
+
+@pytest.mark.parametrize('version', [arc.OLD, arc.WORKER])
 @pytest.mark.parametrize('rejected', [True, False])
-def test_receipts_preserve_all_ids_offscreen(shell, monkeypatch, capsys, version, rejected):
+@pytest.mark.parametrize('ahead', [0, 39])
+def test_receipts_preserve_all_ids_offscreen(shell, monkeypatch, capsys, version, rejected, ahead):
     monkeypatch.setattr(arc, 'revision', lambda: version)
     monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-login02')
     receipts = ''.join(f'submitted {i};arc\n' for i in range(10000, 10400))
     token = '1234567890abcdef'
-    confirmed = [x for x in arc.queue_args(version, status=False) if x != '--dry-run']
+    args = ['queue', '--ahead', str(ahead)] if ahead else ['queue']
+    confirmed = [x for x in arc.queue_args(version, status=False, ahead=ahead) if x != '--dry-run']
+    assert confirmed[confirmed.index('--ahead') + 1] == str(ahead)
     confirmed.extend(['--preview-id', token])
 
     def send(args, *, cwd, stdout, stderr, check):
@@ -337,9 +380,9 @@ def test_receipts_preserve_all_ids_offscreen(shell, monkeypatch, capsys, version
     monkeypatch.setattr(subprocess, 'run', send)
     if rejected:
         with pytest.raises(ValueError, match='coverage'):
-            arc.main(['queue', '--preview-id', token])
+            arc.main([*args, '--preview-id', token])
     else:
-        arc.main(['queue', '--preview-id', token])
+        arc.main([*args, '--preview-id', token])
     assert len(shell) == 1
     text = capsys.readouterr().out
     assert len(text.splitlines()) <= 4 and '10000' not in text

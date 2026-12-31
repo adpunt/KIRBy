@@ -97,7 +97,7 @@ def run(args, *, capture=False, silent=False, folder=None, read_error=False, log
     return p.stdout
 
 
-def queue_args(head, *, status):
+def queue_args(head, *, status, ahead=0):
     if head == OLD:
         if QUEUE.is_symlink() or hashlib.sha256(QUEUE.read_bytes()).hexdigest() != QUEUE_DIGEST:
             raise ValueError('Check the ARC queue reader from 28 December.')
@@ -109,11 +109,12 @@ def queue_args(head, *, status):
         if status:
             return [*base, 'status', '--run', str(RUN), '--summary', '--track']
         base += ['submit', 'ready', '--papers-only', '--run', str(RUN), '--dry-run']
-    return [*base, '--ahead', '0', '--time', '2-00:00:00', '--longer', '3-00:00:00']
+    return [*base, '--ahead', str(ahead), '--time', '2-00:00:00', '--longer', '3-00:00:00']
 
 
-def queue_preview(head):
-    args = queue_args(head, status=False)
+def queue_preview(head, *, ahead=0):
+    args = queue_args(head, status=False, ahead=ahead)
+    repeat = ['queue', '--ahead', str(ahead)] if ahead else ['queue']
     message = run(args, capture=True, silent=True, read_error=True)
     # One count and at most one estimate per wall time. Never echo commands or pending IDs.
     displayed = set()
@@ -127,6 +128,12 @@ def queue_preview(head):
         elif re.fullmatch(r'\d+ waiting ARC jobs \| \d+ ready calculations \| \d+ uncovered \| '
                           r'longer jobs needed \d+ \| \d+ without matching times', line):
             key = 'waiting'
+        elif ahead and re.fullmatch(
+                rf'Advance jobs of at least 2-00:00:00 \| {ahead} requested \| '
+                r'\d+ already waiting beyond ready work \| \d+ to add', line):
+            key = 'advance'
+        elif ahead and line == 'Advance jobs can start before the next work opens and leave without a calculation.':
+            key = 'early'
         elif line in ('Nothing to submit. No jobs held or released.',
                       'Enough waiting jobs for all ready work.',
                       'No additional jobs requested. Nothing submitted.'):
@@ -141,18 +148,18 @@ def queue_preview(head):
     if len(ids) == 1:
         count, token = ids[0]
         print(f'ARC login | to request the {count} additional jobs shown above')
-        print(command('queue', '--preview-id', token))
+        print(command(*repeat, '--preview-id', token))
     elif 'covered' not in displayed and 'waiting' not in displayed:
         print('No confirmed request from the queue preview. Nothing submitted.')
     print('If the queue changes, get a fresh preview with')
-    print(command('queue'))
+    print(command(*repeat))
 
 
-def request_jobs(head, token):
+def request_jobs(head, token, *, ahead=0):
     """Run only the reviewed request. Leave receipts on ARC even after a partial submission."""
     if os.environ.get('SLURM_JOB_ID') or not re.fullmatch(r'arc-login\d+', socket.gethostname().split('.')[0]):
         raise ValueError('Use ARC login for the reviewed request.')
-    args = [x for x in queue_args(head, status=False) if x != '--dry-run']
+    args = [x for x in queue_args(head, status=False, ahead=ahead) if x != '--dry-run']
     with tempfile.NamedTemporaryFile(mode='w+', prefix='queue_', suffix='.log',
                                      dir=RUN.parent, delete=False) as log:
         print(f'ARC submission log | {log.name}', flush=True)
@@ -171,7 +178,7 @@ def request_jobs(head, token):
             elif line.startswith('FAILED:'):
                 rejected += 1
     print(f'ARC jobs confirmed | {len(confirmed)} | failures reported | {rejected}')
-    if failed or rejected:
+    if failed or rejected or not confirmed:
         raise ValueError('Check current coverage before requesting more jobs with\n' + command('counts'))
     print('Check current coverage with')
     print(command('counts'))
@@ -937,9 +944,13 @@ def main(argv=None):
                             'retries', 'c04', 'c01-check', 'c01', 'groups',
                             'crop-status', 'crop-check', 'crop', 'crop-install', 'beans-check'])
     p.add_argument('id', nargs='?')
+    p.add_argument('--ahead', help='queue only, allow this many waiting jobs beyond ready work')
     p.add_argument('--preview-id', help='request the additional jobs printed by queue')
     p.add_argument('--details', action='store_true', help='show queue counts only')
     a = p.parse_args(argv)
+    if a.ahead is not None and (a.action != 'queue' or not re.fullmatch('[0-9]+', a.ahead)):
+        p.error('Use --ahead with queue and a nonnegative whole number.')
+    ahead = int(a.ahead or 0)
     if a.preview_id is not None and (a.action != 'queue' or a.id is not None
                                      or not re.fullmatch('[0-9a-f]{16}', a.preview_id)):
         p.error('Use only the preview ID printed by the queue check.')
@@ -960,12 +971,12 @@ def main(argv=None):
     head = revision()
     if a.action == 'queue':
         if a.preview_id:
-            return request_jobs(head, a.preview_id)
+            return request_jobs(head, a.preview_id, ahead=ahead)
         try:
-            queue_preview(head)
+            queue_preview(head, ahead=ahead)
         except subprocess.CalledProcessError:
             print('No submission by this preview. To check the latest demand use', file=sys.stderr)
-            print(command('queue'), file=sys.stderr)
+            print(command('queue', '--ahead', str(ahead)) if ahead else command('queue'), file=sys.stderr)
             raise
     elif a.action == 'groups':
         group_check(head, a.id)
