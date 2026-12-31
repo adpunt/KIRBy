@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Crop inputs for the additional classifiers
+
+A2 and G in progress. [The independent check](../PAPERS_LEDGER_REVIEW/crop.md#which-additional-sequence-comparisons-are-compatible) at `c9f85632` preserved all 660 Full requests and checked each possible starting view with each compatible complete addition on the proposed splits. [The Mac check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx358c.log) kept F41 alternatives and source comparisons separate. [58 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx358e.log). The ordinary ARC check remains pending. No production fit opened.
+
 ## 31 December 2026 · Larger training winners and held-out scores
 
 A2 and G in progress. The [October comparison](../PAPERS_LEDGER_REVIEW/budgets.md#did-larger-requests-improve-held-out-predictions) at `7bd9689e` checks the two sets of fits separately. [All 13 source files matched](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/oc356.log). Of 13 wins above 2,000 across models, eight improved on held-out samples at the requested budgets. Seven had matching first and second hybrids and four improved. The two comparisons disagreed on LogD fold 1. The [173 Mac tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx357b.log) include changing a held-out score without changing the winner. No new fit or setting. Each selected task still needs a check on the current training samples.
