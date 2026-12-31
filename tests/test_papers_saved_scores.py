@@ -74,6 +74,21 @@ def test_method_ties_and_score_direction(run, task, expected):
     assert {row['current_seconds'] for row in costs if row['budget'] == 2000} == {3.}
 
 
+def test_missing_feature_records_leave_the_verified_scores_intact(run, tmp_path, capsys):
+    current, store = run
+    for method, score in (('none', .3), ('capped', .2), ('uncapped', .1)):
+        store(method=method, score=score)
+    assert reader.report(current, tmp_path, features=True) == 0
+    output = capsys.readouterr().out
+    assert 'Pruned | logd fold 0 | original 0.3 | capped 0.2 | uncapped 0.1' in output
+    assert output.count('no complete feature counts') == 2
+    assert 'added features in 0' not in output
+    data = json.loads((tmp_path / 'scores.json').read_text())
+    assert data['compared'][0]['winning_methods'] == ['uncapped']
+    details = [w for r in data['checked'] for w in r.get('winning_features', ())]
+    assert details and all('unavailable' in w and 'inner_folds' not in w for w in details)
+
+
 def test_wrong_search_or_invalid_width_cannot_supply_a_comparison(run):
     current, store = run
     store()

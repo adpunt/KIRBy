@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 
 from experiments.papers import audit, budget_folds, ledger, main_augmentation as aug
-from experiments.papers import pruned_winners, search_inputs, search_report
+from experiments.papers import pruned_features, pruned_winners, search_inputs, search_report
 
 # The last ARC check of all recorded scores. Only the terminal display uses this
 # date. Older results are checked and included in both files on every invocation.
@@ -125,7 +125,7 @@ def _comparison(sources, required):
                 best=best, winning_methods=winners, at_2000=outcome)
 
 
-def read(current):
+def read(current, *, features=False):
     """Verify each recorded method independently. Keep failures separate from missing results."""
     cfg = current.settings()
     before = _finished(current, cfg)
@@ -139,6 +139,12 @@ def read(current):
             try:
                 source, times, marker = _check(current, cfg, task, fold, method, items[method])
                 row = _summary(source, times, method, items[method])
+                if features and method != 'none':
+                    try:
+                        path = pruned_winners._database(cfg, task, fold, method)
+                        row['winning_features'] = pruned_features.winners(path, source, method)
+                    except search_report.ERRORS as exc:
+                        row['features_unavailable'] = str(exc)
                 stamps[task, fold, method] = marker
                 checked.append(row)
                 costs.extend(dict(method=row['method'], **t) for t in times)
@@ -175,8 +181,28 @@ def _model_times(path, costs):
                 budget_folds._print_costs(matches, label=method)
 
 
-def report(current, output):
-    data, costs = read(current)
+def _added_features(checked, method):
+    """Count each tied setting separately. No fold count is inferred from a mean."""
+    items = [r for r in checked if r['method'] == method]
+    if not items:
+        return
+    winners = [w for r in items for w in r.get('winning_features', ())]
+    missing = sum('unavailable' in w for w in winners)
+    failed = sum('features_unavailable' in r for r in items)
+    added = [s['added'] for w in winners for s in w.get('inner_folds', ())]
+    line = f'{method} | best per model including ties | '
+    if added:
+        line += (f'added features in {sum(n > 0 for n in added)} of {len(added)} checked inner fits'
+                 f' | {min(added)} to {max(added)} added per fit')
+    else:
+        line += 'no complete feature counts'
+    if missing or failed:
+        line += f' | unavailable counts for {missing} winners and {failed} searches. Check scores.json.'
+    print(line)
+
+
+def report(current, output, *, features=False):
+    data, costs = read(current, features=features)
     checked, paired = data['checked'], data['compared']
     # Publish only after rechecking the attempts and the result files.
     _table(output / 'budget_times.tsv', costs)
@@ -193,6 +219,9 @@ def report(current, output):
         wins = sum(r['at_2000'] == 'outright' for r in items)
         ties = sum(r['at_2000'] == 'tied' for r in items)
         print(f'{name} | 2,000 requested features won outright on {wins} of {len(items)} folds | {ties} ties')
+    if features:
+        for method in aug.METHODS:
+            _added_features(checked, method)
     if newer:
         newer.sort(key=lambda r: r['ended'] or '')
         print(f'{len(newer)} finishes since the 30 December check or without a finish time'
@@ -203,8 +232,14 @@ def report(current, output):
     added = {(r['task'], r['fold']) for r in checked if r['method'] != 'original'}
     recent = {(r['task'], r['fold']) for r in newer[-8:]}
     matched = [r for r in paired if (r['task'], r['fold']) in added & recent]
+    best_by_method = {(r['task'], r['fold'], r['method']): r['best'] for r in checked}
     for result in matched[-8:]:
-        print(f"{result['task']} fold {result['fold']} | best across all methods | "
+        label = f"{result['task']} fold {result['fold']}"
+        if features:
+            scores = [f"{method} {best_by_method[k]:.8g}" for method in ('original', *aug.METHODS)
+                      if (k := (result['task'], result['fold'], method)) in best_by_method]
+            label = 'Pruned | ' + label + ' | ' + ' | '.join(scores)
+        print(f"{label} | best across all methods | "
               f"{result['metric']} {result['best']:.8g} | {', '.join(result['winning_methods'])}")
     print('Scores and matched times |', output)
     if data['new_finishes']:
@@ -226,7 +261,7 @@ def main():
         raise ValueError('Use the December Papers run')
     output = Path(tempfile.mkdtemp(prefix='pruned_scores.', dir=root.parent))
     print('Verifying saved Pruned results. No fitting or changes to the ledger.', flush=True)
-    return report(ledger.PapersLedger(root), output)
+    return report(ledger.PapersLedger(root), output, features=True)
 
 
 if __name__ == '__main__':
