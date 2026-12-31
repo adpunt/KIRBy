@@ -19,6 +19,8 @@ Each line names a training split with one group in the part used for scoring vie
 
 The other 148 inner training splits and all 30 outer training sets already had at least two groups in the first part. The TATA risk is local only. ARC input hashes still need comparison. No fitted result, split or live setting changed.
 
+**31 December · input checks.** The [ARC reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) checks the original Pruned records on these two folds. The five checksums cover labels, chromosome groups, outer training indices, outer test indices and all ordered inner splits. The [Mac reproduction](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc31b.log) matched both local records. A match on ARC would confirm the search inputs only. It cannot establish that the alternative gives finite scores or that TATA failed.
+
 ## Which Pruned scores are available before a fold finishes?
 
 **31 December, 00:52 UTC.** The [later scores](../PAPERS_TONIGHT.md#later-pruned-scores) add nine verified originals to the earlier 62. Caco-2 folds 0 and 1 and both DDG additions for fold 0 were recorded complete. Their score checks remain separate.

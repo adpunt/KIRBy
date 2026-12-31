@@ -56,7 +56,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
-            (['--next'], '07c1e907ab0c:tests/slurm_scripts/papers_december.py'),
+            (['--next'], '16afc524b826:tests/slurm_scripts/papers_december.py'),
             (['--next', 'times'], 'run_2026_12_18_72fe9ec7 --budget-times'),
             (['--next', 'c33'], '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
@@ -486,14 +486,14 @@ def test_run_without_chat_only_prints_the_pinned_reader(tmp_path, monkeypatch, c
     line, = capsys.readouterr().out.splitlines()
     assert line == master._arc_command()
     assert 'git fetch --quiet --no-tags origin similarity-metrics-study' in line
-    assert '07c1e907ab0c:tests/slurm_scripts/papers_december.py' in line
+    assert '16afc524b826:tests/slurm_scripts/papers_december.py' in line
     assert line.endswith('> "$L" && python3 -B "$L"')
     for action in ('sbatch', 'srun ', '--apply', '--preview-id', 'git pull', ' install', ' c04', ' retries'):
         assert action not in line
     guide = tmp_path / 'guide.md'
     before = master.ARC.read_text()
     monkeypatch.setattr(master, 'ARC', guide)
-    for changed in [line + ' install', line.replace('07c1e907ab0c', 'HEAD'),
+    for changed in [line + ' install', line.replace('16afc524b826', 'HEAD'),
                     line.replace('next.XXXXXXXX', 'RUN_SETTINGS.json')]:
         guide.write_text(before.replace(line, changed))
         assert master.main(['--next']) == 1
