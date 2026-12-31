@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Added features on each inner fold and Crop queue coverage
+
+A2 and G in progress. The [December reader](../PAPERS_ARC_NEXT.md#verify-pruned-scores-and-times) at `054ce5b4` includes verified feature counts for every tied capped and uncapped winner. The [two hERG Ki examples](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx360c.log) gave counts on all ten inner fits. In [simulated results from the earlier worker](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx360e.log), all 320 counts matched and all 29 files were unchanged. The [private Crop queue check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx359a.log) counted one pending fit, none after a pause or completion. [221 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx361c.log). The combined ARC check and the live worker update remain pending. No production fit opened.
+
 ## 31 December 2026 · Crop inputs for the additional classifiers
 
 A2 and G in progress. [The independent check](../PAPERS_LEDGER_REVIEW/crop.md#which-additional-sequence-comparisons-are-compatible) at `c9f85632` preserved all 660 Full requests and checked each possible starting view with each compatible complete addition on the proposed splits. [The Mac check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx358c.log) kept F41 alternatives and source comparisons separate. [58 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx358e.log). The ordinary ARC check remains pending. No production fit opened.
