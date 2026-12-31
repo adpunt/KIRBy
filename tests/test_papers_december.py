@@ -777,3 +777,150 @@ def test_automatic_group_retry_and_incomplete_report(shell, monkeypatch, capsys,
         with pytest.raises(ValueError, match='did not finish'):
             arc.main(['groups'])
         assert '--resume-task' not in capsys.readouterr().out
+
+
+@pytest.fixture
+def crop_release(shell, monkeypatch):
+    from types import SimpleNamespace
+
+    session(monkeypatch)
+    preview = arc.RUN.parent / ('preview_' + arc.CROP_CHECK)
+    receipt = arc.RUN.parent / ('checked_crop_' + arc.CROP_CHECK) / 'passed.json'
+    receipt.parent.mkdir()
+    receipt.write_text('private')
+    state = SimpleNamespace(head=arc.OLD, token='b' * 20, receipt=receipt, preview=preview, calls=[],
+                            active=0, private=True, output=None)
+    orig = arc.git
+    for folder in [preview, arc.REPO]:
+        files = folder / arc.CROP_FILES
+        files.mkdir(parents=True)
+        for name in ('check.py', 'first.py', 'ordinary.py', 'requests.json'):
+            (files / name).write_text('checked')
+
+    def git(*args):
+        if args == ('rev-parse', 'HEAD'):
+            return state.head
+        if args[0] == 'rev-parse':
+            assert args[1].startswith(arc.CROP_CHECK + ':' + str(arc.CROP_FILES) + '/')
+            return 'checked'
+        if args[0] == 'hash-object':
+            return arc.Path(args[-1]).read_text()
+        if args[0] == 'show':
+            if args[1] == arc.CROP_CHECK + ':tests/slurm_scripts/papers_install.sh':
+                return 'installer'
+            assert args[1] == arc.CROP_RELEASE + ':' + str(arc.CROP_FILES / 'enrol.py')
+            return 'checked source'
+        if args[0] == 'merge-base':
+            assert args[2] in (arc.CROP_RELEASE, arc.CROP_CHECK) and args[3] == 'FETCH_HEAD'
+            return ''
+        return orig(*args)
+
+    def perform(args, **kw):
+        if '--status' in args or 'status' in args:
+            state.calls.append('status')
+            return f'Remaining | {state.active} confirmed active | 10 ready | 5 cannot start now\n'
+        assert args[:4] == [*arc.PY, '-c', 'checked source']
+        assert kw['read_error']
+        if kw['folder'] == preview:
+            assert kw['capture'] and args[4:] == ['--verify-only']
+            state.calls.append('check')
+            if not state.private:
+                return 'incomplete'
+            return 'Checked Crop job 123 and one proposed CPU fit. No changes or submissions.\n'
+        assert kw['folder'] == arc.REPO and state.head == arc.CROP_CHECK
+        if len(args) == 4:
+            assert kw['capture']
+            state.calls.append('preview')
+            if state.output is not None:
+                return state.output
+            return f'Preview only | {state.token} | no changes or submissions\n'
+        assert not kw['capture'] and args[4:] == [state.token]
+        state.calls.append('add')
+
+    def install(args, **kw):
+        assert args == ['bash', '-s', '--', '--install', arc.CROP_CHECK, str(arc.RUN)]
+        assert kw['input'] == 'installer\n'
+        state.calls.append('install')
+        state.head = arc.CROP_CHECK
+
+    monkeypatch.setattr(arc, 'git', git)
+    monkeypatch.setattr(arc, 'run', perform)
+    monkeypatch.setattr(arc, 'private_copy', lambda revision: preview if revision == arc.CROP_CHECK else pytest.fail())
+    monkeypatch.setattr(subprocess, 'run', install)
+    return state
+
+
+def test_no_ordinary_fit_means_no_installation_or_opening(crop_release, capsys):
+    state = crop_release
+    state.receipt.unlink()
+    arc.main(['crop'])
+    assert arc.command('crop-check') in capsys.readouterr().out
+    for cmd in (['crop-install'], ['crop', state.token]):
+        with pytest.raises(ValueError):
+            arc.main(cmd)
+    assert not state.calls
+
+
+@pytest.mark.parametrize('action', ['crop', 'crop-install'])
+def test_crop_keeps_active_worker_and_stops_on_incomplete_proof(crop_release, capsys, action):
+    state = crop_release
+    state.active = 10
+    arc.main([action])
+    out = capsys.readouterr().out
+    assert state.calls == ['check', 'status'] and arc.command('crop') in out
+    assert arc.command('crop-install') not in out
+    state.active = 0
+    state.private = False
+    with pytest.raises(ValueError, match='private report'):
+        arc.main([action])
+    assert state.calls == ['check', 'status', 'check']
+    with pytest.raises(ValueError, match='installed worker'):
+        arc.main(['crop', state.token])
+
+
+def test_crop_checks_again_before_installation_and_requires_id_to_start(crop_release, capsys):
+    state = crop_release
+    arc.main(['crop'])
+    assert state.calls == ['check', 'status']
+    assert arc.command('crop-install') in capsys.readouterr().out
+    arc.main(['crop-install'])
+    assert state.calls[2:] == ['check', 'status', 'status', 'install', 'preview']
+    assert arc.command('crop', state.token) in capsys.readouterr().out
+    state.calls.clear()
+    arc.main(['crop-install'])
+    arc.main(['crop', state.token])
+    arc.main(['install'])
+    assert state.calls == ['preview', 'add']
+    assert state.head == arc.CROP_CHECK
+
+
+def test_no_crop_id_after_a_changed_file_or_unclear_preview(crop_release, capsys):
+    state = crop_release
+    state.head = arc.CROP_CHECK
+    state.output = f'Preview only | {state.token} | no changes or submissions\n' * 2
+    arc.main(['crop'])
+    assert state.token not in capsys.readouterr().out
+    (arc.REPO / arc.CROP_FILES / 'first.py').write_text('changed')
+    with pytest.raises(ValueError, match='private Crop file'):
+        arc.main(['crop', state.token])
+    assert state.calls == ['preview']
+    for args in (['crop-install', state.token], ['crop', 'bad']):
+        with pytest.raises(SystemExit):
+            arc.main(args)
+
+
+def test_failed_crop_check_does_not_echo_python_source(shell, monkeypatch):
+    def fail(args, **kw):
+        raise subprocess.CalledProcessError(2, args)
+
+    monkeypatch.setattr(arc, 'run', fail)
+    with pytest.raises(ValueError) as caught:
+        arc._run_crop('source code', arc.REPO)
+    assert 'exit code 2' in str(caught.value) and 'source code' not in str(caught.value)
+
+
+def test_zero_unconfirmed_jobs_does_not_block_installation():
+    base = 'Remaining | 0 confirmed active | 6 ready | 1 cannot start now\n'
+    assert arc.idle(base + 'Claims | 7 eligible retries | 0 other or unconfirmed\n')
+    assert not arc.idle(base + 'Claims | 7 eligible retries | 1 other or unconfirmed\n')
+    assert not arc.idle(base + 'Work changed during this report.\n')

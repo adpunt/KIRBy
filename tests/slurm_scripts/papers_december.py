@@ -27,7 +27,10 @@ BEFORE_MEMORY_CHECK = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
 WORKER = 'c9547b2583a91ce9dcc743997d6ec72b9fd46394'
 C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
 CROP_CHECK = '86bad4130e2e4ee9937630d6a002ff457b9d6699'
+CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
+CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
+CROP_SESSION = 'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -52,7 +55,7 @@ def revision():
     if git('branch', '--show-current') != 'similarity-metrics-study':
         raise ValueError('Check the production branch.')
     head = git('rev-parse', 'HEAD')
-    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, BEFORE_SERIAL_CHECK, BEFORE_MEMORY_CHECK, WORKER):
+    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, BEFORE_SERIAL_CHECK, BEFORE_MEMORY_CHECK, *CHECKED_WORKERS):
         raise ValueError(f'Check the new ARC revision {head[:12]} before using the December commands.')
     return head
 
@@ -225,21 +228,30 @@ def interactive(session=SESSION):
 
 def idle(message):
     return (len(re.findall(r'^Remaining \|', message, re.M)) == 1
+            and 'changed during' not in message.lower()
+            and not re.search(r'\b[1-9][\d,]* (?:other or )?unconfirmed\b', message.lower())
             and bool(re.search(r'^Remaining \| 0 confirmed active \|', message, re.M)))
 
 
-def install(head):
+def install(head, *, target=WORKER):
     interactive()
-    if head != WORKER and not idle(run(queue_args(head, status=True), capture=True)):
+    if target not in CHECKED_WORKERS:
+        raise ValueError('Check the requested worker revision.')
+    if head == CROP_CHECK and target != CROP_CHECK:
+        print('The installed worker already includes the search fixes. Keep the Crop code.')
+        return
+    if head != target and not idle(run(queue_args(head, status=True), capture=True)):
         raise ValueError('Leave the active worker unchanged. Check the queue again with\n' + command())
     # The installer checks the original local edits, the separate copy, all
     # saved original folds and current claims before a fast-forward.
-    git('merge-base', '--is-ancestor', WORKER, 'FETCH_HEAD')
-    source = git('show', WORKER + ':tests/slurm_scripts/papers_install.sh')
-    subprocess.run(['bash', '-s', '--', '--install', WORKER, str(RUN)],
+    git('merge-base', '--is-ancestor', target, 'FETCH_HEAD')
+    source = git('show', target + ':tests/slurm_scripts/papers_install.sh')
+    subprocess.run(['bash', '-s', '--', '--install', target, str(RUN)],
                    cwd=REPO, input=source + '\n', text=True, check=True)
-    if revision() != WORKER:
+    if revision() != target:
         raise ValueError('Check the installed revision before opening experiments.')
+    if target == CROP_CHECK:
+        return
     print('Check capped and uncapped failures with')
     print(command('groups'))
     print('Review the separate original antibody retries, C04 and C01 with')
@@ -354,9 +366,9 @@ def group_queue(head):
 def group_check(head, token=None):
     """A private copy can verify predictions while the earlier worker is busy."""
     interactive()
-    if token and head != WORKER:
+    if token and head not in CHECKED_WORKERS:
         raise ValueError('Use the installed worker for retries. No changes made.')
-    folder = REPO if head == WORKER else private_copy()
+    folder = REPO if head in CHECKED_WORKERS else private_copy()
     args = [*PY, str(PAPERS / 'augmentation_groups.py'), '--run', str(RUN)]
     if token:
         args += ['--apply', token]
@@ -380,7 +392,7 @@ def group_check(head, token=None):
             print(line)
     if output.count('Group split failures matched |') != 1:
         raise ValueError('The split check did not finish. Review the output before retrying.')
-    if head != WORKER:
+    if head not in CHECKED_WORKERS:
         print(f'Private check only. ARC still uses {head[:8]}. No changes to the ledger or jobs.')
         status = group_queue(head)
         if idle(status):
@@ -410,7 +422,7 @@ def group_check(head, token=None):
         if not names:
             return
     if names:
-        run([*PY, str(SCRIPTS / 'papers_install.py'), '--verify', WORKER, str(RUN)], capture=True)
+        run([*PY, str(SCRIPTS / 'papers_install.py'), '--verify', head, str(RUN)], capture=True)
         print('To resume the paused Ginkgo searches with the corrected worker')
         print(ginkgo_command(names, resume=True))
     else:
@@ -428,21 +440,76 @@ def c01(*, apply=False):
         print(command('c01'))
 
 
-def check_crop():
-    """Test the ordinary request alongside the original 39 tasks, entirely in the private copy."""
-    interactive('srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash')
-    folder = private_copy(CROP_CHECK)
+def _crop_files(folder):
     for name in ('check.py', 'first.py', 'ordinary.py', 'requests.json'):
         path = folder / CROP_FILES / name
         if (path.resolve() != path or not path.is_file()
                 or git('hash-object', '--no-filters', str(path)) != git('rev-parse', f'{CROP_CHECK}:{CROP_FILES / name}')):
             raise ValueError(f'Check the private Crop file {name}. No fit started.')
+
+
+def check_crop():
+    """Test the ordinary request alongside the original 39 tasks, entirely in the private copy."""
+    interactive(CROP_SESSION)
+    folder = private_copy(CROP_CHECK)
+    _crop_files(folder)
     run([*PY, str(CROP_FILES / 'ordinary.py'), CROP_CHECK], folder=folder, read_error=True)
+    print('Check readiness for the first fit with')
+    print(command('crop'))
+
+
+def crop_request(head, token=None, *, update=False):
+    """Check the ordinary ARC fit, then offer just that request on the checked worker."""
+    interactive(CROP_SESSION)
+    if token and head != CROP_CHECK:
+        raise ValueError('Check the installed worker before adding Crop. No request released.')
+    if not (RUN.parent / ('checked_crop_' + CROP_CHECK) / 'passed.json').is_file():
+        if update or token:
+            raise ValueError('No verified ordinary Crop fit. No request released.')
+        print('Check the first ordinary Crop fit in a free interactive session')
+        print(command('crop-check'))
+        return
+    git('merge-base', '--is-ancestor', CROP_RELEASE, 'FETCH_HEAD')
+    source = git('show', CROP_RELEASE + ':' + str(CROP_FILES / 'enrol.py'))
+    if head != CROP_CHECK:
+        folder = private_copy(CROP_CHECK)
+        _crop_files(folder)
+        result = _run_crop(source, folder, '--verify-only')
+        if len(re.findall(r'^Checked Crop job \d+ and one proposed CPU fit\. No changes or submissions\.$',
+                          result, re.M)) != 1:
+            raise ValueError('Check the private report before installing the Crop worker')
+        status = group_queue(head)
+        if not idle(status):
+            print('Keep the current workers. Check again after they finish with')
+            print(command('crop'))
+            return
+        if not update:
+            print('In a free interactive session, install the checked worker and preview one Crop fit')
+            print(command('crop-install'))
+            return
+        install(head, target=CROP_CHECK)
+    _crop_files(REPO)
+    result = _run_crop(source, REPO, *([token] if token else []))
+    if token:
+        return
+    ids = re.findall(r'^Preview only \| ([a-f0-9]{20}) \| no changes or submissions$', result, re.M)
+    if len(ids) == 1:
+        print('To open just this fit and run it here if over 3 h 5 min remain')
+        print(command('crop', ids[0]))
+
+
+def _run_crop(source, folder, *args):
+    try:
+        return run([*PY, '-c', source, *args], folder=folder, capture=not args or args == ('--verify-only',),
+                   read_error=True)
+    except subprocess.CalledProcessError as exc:
+        # Do not print the Python source as part of a failed command.
+        raise ValueError(f'Crop check stopped with exit code {exc.returncode}. See the message above.') from None
 
 
 def check_c01(head, token):
     interactive()
-    folder = private_copy(C01_CHECK)
+    folder = private_copy(CROP_CHECK if head == CROP_CHECK else C01_CHECK)
     args = [*PY, str(SCRIPTS / 'papers_first_experiments.py'), '--run', str(RUN),
             '--only', 'c01', '--without-dnn', '--check-c01']
     if token:
@@ -455,7 +522,7 @@ def check_c01(head, token):
             print('After checking this timed-out attempt, use a free interactive session')
             print(command('c01-check', ids[0]))
         raise
-    if head == WORKER:
+    if head in CHECKED_WORKERS:
         c01()
     else:
         print('Keep the private result. The production worker is unchanged.')
@@ -466,7 +533,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
                    choices=['status', 'details', 'searches', 'queue', 'install', 'review',
-                            'retries', 'c04', 'c01-check', 'c01', 'groups', 'crop-check'])
+                            'retries', 'c04', 'c01-check', 'c01', 'groups', 'crop-check', 'crop', 'crop-install'])
     p.add_argument('id', nargs='?')
     p.add_argument('--details', action='store_true', help='read individual job progress only')
     a = p.parse_args(argv)
@@ -477,8 +544,9 @@ def main(argv=None):
     if a.action == 'c01-check':
         if a.id is not None and not re.fullmatch('[0-9a-f]{64}', a.id):
             p.error('Use the timeout ID printed by the private C01 check.')
-    elif a.id is not None and (a.action not in ('searches', 'retries', 'groups') or not re.fullmatch('[0-9a-f]{20}', a.id)):
-        p.error('Only searches, retries and groups take a reviewed preview ID.')
+    elif a.id is not None and (a.action not in ('searches', 'retries', 'groups', 'crop')
+                               or not re.fullmatch('[0-9a-f]{20}', a.id)):
+        p.error('Only searches, retries, groups and crop take a reviewed preview ID.')
     if a.action == 'retries' and not a.id:
         p.error('Check the current failed searches with the review command first.')
     head = revision()
@@ -497,6 +565,8 @@ def main(argv=None):
         check_c01(head, a.id)
     elif a.action == 'crop-check':
         check_crop()
+    elif a.action in ('crop', 'crop-install'):
+        crop_request(head, a.id, update=a.action == 'crop-install')
     elif a.action == 'searches':
         searches(a.id)
     elif a.action == 'status':
@@ -514,13 +584,13 @@ def main(argv=None):
             searches()
         else:
             queue_advice(message, head)
-            if head != WORKER or ginkgo_tasks(paused=True):
+            if head not in CHECKED_WORKERS or ginkgo_tasks(paused=True):
                 print('Check capped and uncapped failures in a free ARC interactive allocation')
                 print(command('groups'))
         if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
             print('Check C01 on CDR L3 in a free ARC interactive session with at least 4 CPUs and 16G')
             print(command('c01-check'))
-        if head != WORKER:
+        if head not in CHECKED_WORKERS:
             if idle(message):
                 print('If needed, request one interactive session from ARC login and wait for a node')
                 print(SESSION)
@@ -534,7 +604,7 @@ def main(argv=None):
     elif a.action == 'install':
         install(head)
     else:
-        if head != WORKER:
+        if head not in CHECKED_WORKERS:
             raise ValueError('Wait for the reviewed worker. Check the current run with\n' + command())
         interactive()
         if a.action == 'review':
