@@ -34,7 +34,7 @@ The [December reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) now compares t
 
 ## Which Pruned scores are available before a fold finishes?
 
-**Report received 31 December at 20:25 UTC.** The [later scores](../PAPERS_TONIGHT.md#later-pruned-scores) bring the verified total to 75 originals and both DDG additions on fold 0. One original still lacks a task name and fold number in the report. Caco-2 DNN won at 2,000 features on folds 0–2.
+**31 December · 20:33 UTC.** ARC verified [76 original searches](../PAPERS_TONIGHT.md#later-pruned-scores) and both DDG additions on fold 0. Caco-2 DNN won at 2,000 features on folds 0–2. For FLAb Adams binding the best requests were 500 features for XGBoost on fold 0 and 2,000 for LightGBM on fold 1.
 
 **DDG combined, fold 0.** Each score is the best inner Spearman for that model and method. Time covers the last attempt across both models. The DNN gained 0.08279 with the cap, but the original SVM still scored highest.
 
@@ -43,6 +43,19 @@ The [December reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) now compares t
 | Original | 0.30741930 at 100 | 0.45905378 at 500 | 2,590.7 |
 | Capped | 0.39020954 at 25 | 0.45159044 at 500 | 12,344.7 |
 | Uncapped | 0.29446723 at 1,000 | 0.45456611 at 500 | 9,937.7 |
+
+For each method with added features, 7 of 10 inner fits for the best settings used at least one. The counts ranged from 0 to 40.
+
+**DDG combined, folds 1 and 2 · 31 December, 21:00 UTC.** Four attempts ended with non-finite scores when choosing how many features to add. All four scored the same validation labels successfully with zero additions. This rules out constant labels. The logs do not distinguish constant predictions from a fit or scoring error.
+
+| Outer fold | Method | Inner fold | Prediction model | Features added at failure | Attempt in seconds |
+|---:|---|---:|---|---:|---:|
+| 1 | Capped | 3 | kNN | 9 | 26,102.8 |
+| 1 | Uncapped | 4 | kNN | 20 | 18,200.0 |
+| 2 | Capped | 3 | DNN | 5 | 10,620.9 |
+| 2 | Uncapped | 3 | DNN | 10 | 8,966.1 |
+
+Fold 1 used performance weighting with TreeSHAP at budget 10 when capped, and power 2 with DeepLIFT at 50 when uncapped. Both used kNN internally. Fold 2 used performance weighting, DeepLIFT and a budget of 250. Random forest allocated features and the DNN scored the additions. Each fit used two representations. Check the failed fits separately from the Ginkgo split errors.
 
 **30 December · ARC at `1e8bd145`.** A missing original score in `ledger.py search-report` can mean a capped or uncapped search is still outstanding. The [score report](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/tests/slurm_scripts/papers_tonight.py) checks each saved method independently. Only a fold with all requested methods verified on the same inputs can supply a prediction.
 

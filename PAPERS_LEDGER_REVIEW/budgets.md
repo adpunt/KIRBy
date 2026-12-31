@@ -10,9 +10,9 @@ For each selected task, schedule C33 with Pruned. The order within a task matter
 
 ### First recommendations for the 39 current tasks
 
-**31 December.** ARC verified 75 original searches. The [individual scores](../PAPERS_TONIGHT.md#later-pruned-scores) identify 74 folds on 19 tasks. The remaining result lacks a task name and score in the report. Of the 74, 2,000 features won outright on 23 and tied on one. The five additional wins since the paired timing check came from Factor Xa fold 1, Mpro fold 3 and Caco-2 folds 0–2. Paired times still cover 62 folds on 16 tasks. A whole attempt time cannot measure the cost of a single budget.
+**31 December.** The [individual scores](../PAPERS_TONIGHT.md#later-pruned-scores) identify all 76 verified original folds on 20 tasks. A request for 2,000 features won outright on 24 and tied on one. The six additional wins since the paired timing check came from Factor Xa fold 1, Mpro fold 3, Caco-2 folds 0–2 and FLAb Adams binding fold 1. Paired times still cover 62 folds on 16 tasks. A whole attempt time cannot measure the cost of a single budget.
 
-[October](c33_choices.tsv) measured larger requests on 13 tasks. Eight also have individual December Pruned scores, giving 24 tasks with at least one source and 15 still missing both. I recommend four for review. LogD, hERG blocking and EGFR had larger wins on a majority of October folds. Caco-2 had two larger wins, and its DNN now wins at the December limit on all three reported folds.
+[October](c33_choices.tsv) measured larger requests on 13 tasks. Eight also have individual December Pruned scores, giving 25 tasks with at least one source and 14 still missing both. I recommend four for review. LogD, hERG blocking and EGFR had larger wins on a majority of October folds. Caco-2 had two larger wins, and its DNN now wins at the December limit on all three reported folds.
 
 The October comparison has 61 usable folds. Count a win only when the larger request beat every request up to 2,000 on that fold.
 

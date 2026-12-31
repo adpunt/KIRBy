@@ -16,9 +16,9 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **31 December · Crop, ARC 14441923.** [The 200-tree QUANT check](crop.md#first-10800-second-key-on-arc) on fold 0 classified 1,046 of 1,439 validation samples correctly in 25.84 seconds. The 660 CPU requests matched the inventory and all five ordered splits. Only one diagnostic fit ran. The worker and saved fit each recorded 16 GiB. No production fits opened.
 
-**31 December · [ordinary Crop fit](crop.md#ordinary-crop-fit-with-the-39-existing-tasks).** The private Mac ledger retained all 39 original tasks and recorded one successful fit across two sessions. The [ARC check](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) is pending. The [worker code](https://github.com/adpunt/KIRBy/commit/86bad4130e2e4ee9937630d6a002ff457b9d6699) includes the Crop, LSST and RoBo6 adapters. Registration opens no fits.
+**31 December · [ordinary Crop fit](crop.md#ordinary-crop-fit-with-the-39-existing-tasks).** A second private [ARC check](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) with the 39 existing tasks classified 1,046 of 1,439 correctly in 58.77 seconds. Inputs, predictions and probabilities matched the earlier check. The [worker code](https://github.com/adpunt/KIRBy/commit/86bad4130e2e4ee9937630d6a002ff457b9d6699) includes the Crop, LSST and RoBo6 adapters. Zero live Crop fits were planned.
 
-**31 December · [first Crop request](crop.md#adding-the-first-checked-crop-request).** A separate Mac ledger added just the checked fit with a limit of 10,800 seconds and kept every existing task. The production command checks the ordinary ARC result and current worker before it can offer that fit. The remaining 659 requests, additions, initial model selection and all new hybrid searches stay closed.
+**31 December · [first Crop request](crop.md#adding-the-first-checked-crop-request).** A separate Mac ledger added just the checked fit with a limit of 10,800 seconds and kept every existing task. The revised command can add one pending fit after checking the result and the worker. The ledger allocates it in the usual order. The remaining 659 requests, additions, initial model selection and all new hybrid searches stay closed.
 
 ### Crop, RoBo6 and BEANS bats on ARC
 

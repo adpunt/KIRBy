@@ -21,6 +21,8 @@ The private CDR L3 check fits LightGBM and XGBoost on five folds and verifies th
 
 ## What has ARC verified?
 
+**31 December · CDR L3.** The private C01 check verified ten individual views on five folds. Mean held-out AUROC across folds ranged from 0.683752 to 0.816013 for XGBoost and 0.695022 to 0.787893 for LightGBM. The [combined report](../PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together) left the production settings unchanged.
+
 **29 December.** The [private ARC check](../PAPERS_ARC_NEXT.md) read the December plan from `1e8bd145`. The open steps were building views, original Pruned searches and pretraining comparisons. No Paper 2 experiment was open. The [local list](../PAPER_2_ANALYSIS_HANDOFF.md) includes 195 possible meta-learner fits. No tasks had been selected for the meta-learner at the previous check.
 
 - **Separate hERG Ki check.** [C01 and C04 passed](../PAPERS_TONIGHT.md#herg-ki-checks-on-25-december). Both read verified views. C01 trains individual prediction models, so [the training split](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) needs settling first. The new C04 calculation took 535.9 seconds. C04 and S01 matched all five original Pruned folds. Both production experiments remain closed.

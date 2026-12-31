@@ -1051,7 +1051,7 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show b67b0a94870a:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),
@@ -1060,7 +1060,7 @@ def _arc_command(action='all'):
         'scores': ('Verify Pruned scores and times', reader + ' scores'),
         'groups': ('Check the augmentation split', reader + ' groups'),
         'c01-check': ('Check C01 on CDR L3', reader + ' c01-check'),
-        'crop': ('First Crop check on ARC', reader + ' crop-check'),
+        'crop': ('First Crop check on ARC', reader + ' crop'),
         'crop-status': ('Crop counts and imports on ARC', reader + ' crop-status'),
     }[action]
     if page.count('\n## ' + heading + '\n') != 1:
@@ -1087,10 +1087,9 @@ def _queue_commands():
         raise ValueError('Check the queue preview transfer')
     source = Path(copy[1])
     digest, = digests
-    if (source.name != f'papers_queue_{digest[:12]}.pyz'
-            or preview != 'cd /data/stat-ecr/scat9264/KIRBy && export KIRBY_SKIP_INSTALLS=1 && '
-            f'source ./setup.sh && python3 -Bu {copy[2]}{source.name} '
-            '--ahead 39 --time 2-00:00:00 --longer 3-00:00:00'):
+    if (digest != '9438890b11b86ffb44b64ad3abb5edf2be59cb2ebd090bbc0146f6739c1c5f3d'
+            or source.name != f'papers_queue_{digest[:12]}.pyz'
+            or preview != _arc_command('queue') + ' --ahead 39'):
         raise ValueError('Check the file and arguments in the ARC queue preview')
     if COPY:
         _check_copy(source, digest)
@@ -1105,7 +1104,7 @@ def _queue_commands():
 def next_queue():
     transfer, preview = _queue_commands()
     print('Instructions only. Nothing copied or submitted. Paste one command at a time.')
-    print('\n1. On the Mac, copy the queue preview and wait for the transfer to finish.')
+    print('\n1. Mac · copy only if missing on ARC. Wait for the transfer to finish.')
     print(transfer)
     _queue_instructions(preview)
 
@@ -1116,7 +1115,7 @@ def _queue_instructions(preview):
     print('The preview subtracts spare jobs. Reduce --ahead as work opens. Use 0 for ready work alone.')
     print(preview)
     print('\n3. Still on ARC login, check the proposed jobs and times.')
-    print('To submit, run the command printed by that preview. Keep the job numbers.')
+    print('Only the command printed by the preview submits jobs. Job numbers stay in the saved report.')
 
 
 def _private_commands(where):
@@ -1212,11 +1211,11 @@ def live_session():
     if commands != [
             'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=8 --mem=64G --pty /bin/bash',
             'cd /data/stat-ecr/scat9264/KIRBy && bash tests/slurm_scripts/papers_worker.sh '
-            '--run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 --no-sync --max-units 1']:
-        raise ValueError('Check the ARC allocation, run and limit of one calculation per session')
+            '--run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7']:
+        raise ValueError('Check the ARC allocation and the general worker command for this run')
     print('ARC login · one tab per new allocation. Skip in a free 8 CPU, 64G session.')
     print(commands[0])
-    print('\nInside each allocation · run once. A time limit uses an attempt. Check interrupted claims before restarting.')
+    print('\nInside each allocation · run once. The ledger assigns work. A time limit uses an attempt.')
     print(commands[1])
 
 

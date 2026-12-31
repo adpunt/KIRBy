@@ -56,10 +56,10 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
-            (['--next'], 'b67b0a94870a:tests/slurm_scripts/papers_december.py'),
+            (['--next'], 'd6e526436811:tests/slurm_scripts/papers_december.py'),
             (['--next', 'times'], 'run_2026_12_18_72fe9ec7 --budget-times'),
             (['--next', 'c33'], '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009'),
-            (['--next', 'live'], '--no-sync --max-units 1')]:
+            (['--next', 'live'], 'papers_worker.sh --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
                                 cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
         assert not result.stderr
@@ -124,9 +124,11 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
         assert planned == 5 * sum(name == 'Original' or bool(t['donors']) for t in tasks.values())
         methods[name] = planned, complete, verified, pending, failed, unnamed
     planned, complete, verified, pending, failed, unnamed = map(sum, zip(*methods.values()))
-    assert planned == 505 and complete == verified == 77 and failed == 30 and unnamed == 1
-    assert master._counts(folds)['verified'] == methods['Original'][2] - methods['Original'][5] == 74
+    assert planned == 505 and complete == verified == 78 and failed == 30 and unnamed == 0
+    assert master._counts(folds)['verified'] == methods['Original'][2] - methods['Original'][5] == 76
     assert folds['caco2'][:3] == ('verified',) * 3
+    assert folds['flab_binding_adams'][:3] == ('verified', 'verified', 'running')
+    assert additions['Original']['flab_binding_adams', 1] == {'lightgbm': (2000,)}
     assert additions['Capped']['ddg_combined', 0] == {'svm': (500,)}
     assert additions['Uncapped']['ddg_combined', 0] == {'svm': (500,)}
     assert master.main([]) == 0
@@ -134,7 +136,7 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
     assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
     assert f'{complete} of {planned} Pruned searches recorded complete' in overview
     assert f'{verified} verified, {pending} awaiting score checks' in overview
-    assert '377 waiting jobs cover 338 ready' in overview
+    assert '377 waiting jobs cover 331 ready' in overview
     assert any(line.startswith('python3 -B ') and line.endswith(' --next')
                for line in overview.splitlines())
     assert master.main(['--folds', 'recorded']) == 0
@@ -155,8 +157,8 @@ def test_later_scores_reject_duplicates_impossible_or_stale_results():
     for left, right in [
             (first, first + '\n' + first), (first, ''), ('| 2 | Original |', '| 0 | Original |'),
             ('2026-12-29 21:19:24 |', '2026-01-01 00:00:00 |'),
-            ('| 17 | 1 |', '| 17 | 0 |'), ('| 17 | 1 |', '| 121 | 1 |'),
-            ('| 17 | 1 |', '| 17 | -1 |'), ('not reported | 42355.5', 'not reported | -1'),
+            ('| 17 | 0 |', '| 17 | 1 |'), ('| 17 | 0 |', '| 121 | 0 |'),
+            ('| 17 | 0 |', '| 17 | -1 |'), ('not reported | 42355.5', 'not reported | -1'),
             ('ARC · report received 2026', 'ARC · 2026'),
             ('53753.2 | rmse', '0 | rmse'), ('0.64289304 at 1000', 'NaN at 1000'),
             ('0.64289304 at 1000', '0.64289304 at 5000'),
@@ -174,7 +176,7 @@ def test_recent_wins_are_separate_from_timed_pairs(capsys):
     assert 'verified for 10 of 39' in current
     assert master.main(['--topic', 'budgets']) == 0
     text = capsys.readouterr().out
-    assert '18 of 62 verified folds' in text and '23 of 74 verified folds' in text
+    assert '18 of 62 verified folds' in text and '24 of 76 verified folds' in text
     assert master.main(['--budget-times']) == 0
     timing = capsys.readouterr().out
     assert '29 Dec 2026' in timing and 'Awaiting comparable results on 23 tasks' in timing
@@ -199,8 +201,8 @@ def test_later_winners_show_the_time_of_the_attempt_only(action, capsys):
 def test_queue_topic_only_shows_latest_coverage(capsys):
     assert master.main(['--topic', 'queue']) == 0
     report = capsys.readouterr().out
-    assert '338 ready calculations' in report and '377 waiting jobs' in report
-    assert '39 spare' in report and '--next status' in report
+    assert '331 ready calculations' in report and '377 waiting jobs' in report
+    assert '46 spare' in report and '--next status' in report
     assert '248' not in report and '14441923' not in report
     assert len(report.splitlines()) <= 10
     assert max(map(len, report.splitlines())) <= 88
@@ -550,6 +552,32 @@ def test_one_fold_can_improve_at_both_fixed_budgets_but_choose_a_third(capsys):
     assert '4,000 on 1 · 8,000 on 1 · either on 1.' in logd
 
 
+def test_general_worker_uses_the_same_arguments_as_batch_workers(tmp_path, monkeypatch, capsys):
+    assert master.main(['--next', 'live']) == 0
+    command, = [s for s in capsys.readouterr().out.splitlines() if s.startswith('cd ')]
+    assert command.split('papers_worker.sh ')[1].split() == [
+        '--run', '/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7']
+    original = master.ARC.read_text()
+    page = tmp_path / 'guide.md'
+    monkeypatch.setattr(master, 'ARC', page)
+    for bad in ('--dataset sweep:ucr_crop', '--stage model_sweep', '--unit fit__0', '--max-units 1'):
+        page.write_text(original.replace(command, command + ' ' + bad))
+        assert master.main(['--next', 'live']) == 1
+        assert not capsys.readouterr().out
+
+
+def test_advance_preview_uses_same_short_reader(monkeypatch, capsys):
+    monkeypatch.setattr(master, '_check_copy', lambda *a: None)
+    monkeypatch.setattr(master, 'COPY', True)
+    assert master.main(['--next', 'ahead']) == 1
+    assert not capsys.readouterr().out
+    assert master.main(['--next', 'sessions']) == 0
+    output = capsys.readouterr().out
+    commands = [s for s in output.splitlines() if s.startswith('cd ')]
+    assert commands == [master._arc_command('queue') + ' --ahead 39']
+    assert not any(word in output for word in ('--preview-id', 'scancel', 'scontrol', 'sbatch', '--details'))
+
+
 def test_status_uses_only_the_new_count_command(tmp_path, monkeypatch, capsys):
     assert master.main(['--next', 'status']) == 0
     line, = capsys.readouterr().out.splitlines()
@@ -569,14 +597,14 @@ def test_run_without_chat_only_prints_the_pinned_reader(tmp_path, monkeypatch, c
     assert master.main(['--next', 'worker']) == 0
     assert capsys.readouterr().out.splitlines() == [line]
     assert 'git fetch --quiet --no-tags origin similarity-metrics-study' in line
-    assert 'b67b0a94870a:tests/slurm_scripts/papers_december.py' in line
+    assert 'd6e526436811:tests/slurm_scripts/papers_december.py' in line
     assert line.endswith('> "$L" && python3 -B "$L"')
     for action in ('sbatch', 'srun ', '--apply', '--preview-id', 'git pull', ' install', ' c04', ' retries'):
         assert action not in line
     guide = tmp_path / 'guide.md'
     before = master.ARC.read_text()
     monkeypatch.setattr(master, 'ARC', guide)
-    for changed in [line + ' install', line.replace('b67b0a94870a', 'HEAD'),
+    for changed in [line + ' install', line.replace('d6e526436811', 'HEAD'),
                     line.replace('next.XXXXXXXX', 'RUN_SETTINGS.json')]:
         guide.write_text(before.replace(line, changed))
         assert master.main(['--next']) == 1
@@ -591,7 +619,7 @@ def test_single_command_for_queue_or_private_checks(action, tmp_path, capsys, mo
         assert line == master._arc_command() + ' ' + action
     else:
         assert line in (master.REVIEW / 'crop.md').read_text().splitlines()
-        assert line == master._arc_command() + (' crop-check' if action == 'crop' else ' crop-status')
+        assert line == master._arc_command() + ' ' + action
     assert not any(part in line for part in ('--preview-id', '--apply', 'git pull', ' install', 'sbatch'))
     guide = tmp_path / 'guide.md'
     guide.write_text(master.ARC.read_text().replace(line, line + ' --apply'))
