@@ -31,7 +31,7 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 **[Check the first Crop fit](PAPERS_ARC_NEXT.md#first-crop-check-on-arc)** in a fresh four-hour session with four CPUs and 16 GiB. Use `--next crop` on the Mac. The ARC command checks one fit privately and prints the next command. The December ledger needs the ordinary ARC check and a worker update before the fit can open.

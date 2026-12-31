@@ -4,13 +4,13 @@
 
 ## Run without the chat
 
-**31 December · ARC login.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/7838b9f4805f3e589676fbecbae7b79ec9ad8e69/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
+**31 December · ARC login.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/f53076d9f56e90b7d9628ef941735b4bfe26ec31/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
-Save the line under **To repeat this check**. The full file path works in other ARC sessions. If the file is missing, repeat the command above. The master list prints the same line with `--next`.
+Save the line under **To repeat this check**. The full file path works in other ARC sessions. If the file is missing, repeat the command above. The master list prints the same line with `--next` or `--next worker`. The reader shows [Crop](#first-crop-check-on-arc) separately. A private result leaves the count of live fits at zero.
 
 1. **Keep all 505 Pruned searches.** ARC confirmed the 195 originals plus 155 capped and 155 uncapped searches on 30 December. The reader prints `searches` only for a plan that still needs the additional methods. Existing jobs read the plan again between calculations.
 2. **Cover ready work.** On ARC login the reader matches waiting jobs to ready calculations by time and memory. If all are covered, no submission is needed. When it finds a gap it previews the extra jobs. Run the printed line ending in `--preview-id` and its code once to submit. If the count changes, the request only partly succeeds or you are unsure what went through, use `queue` to check again.
@@ -34,7 +34,7 @@ The [two chromosome checks](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similari
 Inside one free ARC interactive session with at least 4 CPUs and 16 GiB, paste this line once. Keep any active workers running.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" c01-check
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" c01-check
 ```
 
 The private check fits LightGBM and XGBoost on each view. It checks the inputs against all five original Pruned folds. Running it again reads the verified results. If it times out, use the printed retry command after checking the saved attempt. The command cannot open experiments or submit jobs.
@@ -46,7 +46,7 @@ The private check fits LightGBM and XGBoost on each view. It checks the inputs a
 **After the earlier workers finish**, use a free ARC interactive CPU session with at least 16G. The [check](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) reads the current allocation, checks the predictions on one CPU and prints the totals for each affected task and the queue. It leaves the running jobs and ledger alone.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" groups
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" groups
 ```
 
 **ARC confirmed all four Ginkgo pauses.** Keep the existing jobs. While the earlier worker is active, the check uses a private copy. Once the earlier workers finish, the printed installation command checks current jobs again before updating and repeats the split check. Use only the fresh retry command, if offered. The resume command omits tasks with other augmentation failures. The check prints one summary per affected task. Keep the current jobs. No list of job IDs is needed. Original antibody retries remain under `review`.
@@ -192,7 +192,7 @@ Only a matching `--apply` value saves the named choices. The ledger checks for c
 **ARC login.** To refresh an existing forecast, run the `queue` line printed by the reader. To start from another terminal, use this one command. On the Mac, `master_list.py --next queue` prints the same line.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" queue
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" queue
 ```
 
 The preview covers ready calculations only. It counts waiting jobs by memory and time, requests 48 hours for ordinary work and allows 72 hours when needed. It submits nothing. To request the extra jobs, use the command ending with `--preview-id` and its code once. If Slurm gives an uncertain reply, check the queue for newly accepted jobs before requesting more.
@@ -202,12 +202,20 @@ The preview covers ready calculations only. It counts waiting jobs by memory and
 **31 December.** The [200-tree check](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) passed on job `14441923`. Check the ordinary request against that result in a separate ledger. Start in a fresh ARC session with four CPUs, 16 GiB and more than 3 hours 5 minutes left. The Mac reader prints this command with `--next crop`.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
 ```
 
 The [private ledger](PAPERS_LEDGER_REVIEW/crop.md#ordinary-crop-fit-with-the-39-existing-tasks) checks all 660 requests and runs one fit. A repeat reads the saved attempt. No live settings or jobs change during this check.
 
 **After the check**, use the command it prints. If earlier workers are active, keep them running. When they finish, the reader offers a checked installation, then a [preview of one Crop fit](PAPERS_LEDGER_REVIEW/crop.md#adding-the-first-checked-crop-request). Only the command with that preview ID adds the fit. It runs in the session if more than 3 hours 5 minutes remain. Otherwise the fit waits for a CPU worker.
+
+## Crop counts and imports on ARC
+
+Optional check inside an ARC interactive CPU session. The [report](PAPERS_LEDGER_REVIEW/crop.md#optional-crop-status-on-arc) checks saved fits and the packages needed for the proposed sweep. No training or submission.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show f53076d9f56e:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
+```
 
 ## Check the queue after submission
 
@@ -320,7 +328,7 @@ The [saved examples](PAPERS_LEDGER_REVIEW/results.md#herg-ki-distances-on-arc) m
 
 Keep the earlier `saved.log` for the timeouts and FLAb counts, `ang2.log` for the separate failure, `plan.log` for the [4,626 reference calculations](PAPERS_LEDGER_REVIEW/results.md#checks-on-the-list), `reduced_lists.log` for the two ways of shortening the search and `receipts.log` for the 16 jobs submitted on 28 December. The current waiting total already includes any of those jobs still waiting.
 
-**1. On the Mac**, copy the preview. Skip the transfer if the combined command already copied this file. Check that the transfer finishes before requesting a node. The Mac command `master_list.py --next worker` checks the worker file on the attached drive first.
+**1. On the Mac**, copy the preview. Skip the transfer if the combined command already copied this file. Check that the transfer finishes before requesting a node. The Mac command `master_list.py --next saved` checks the worker file on the attached drive first.
 
 Worker preview SHA256 `c4646d9dfc301e8fad3ee60f4c0cc40c8ef4252b83a4a880a62f4c6e961c55df`
 

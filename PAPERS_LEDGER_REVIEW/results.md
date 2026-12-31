@@ -642,7 +642,8 @@ Changing one hERG Ki label or one scaffold group also failed verification with t
 - `--next` prints the [ARC login command](../PAPERS_ARC_NEXT.md#run-without-the-chat). The reader checks current coverage and previews missing jobs on ARC login. `--next ahead` includes the transfer for a separate advance request. Reduce the advance count as work opens.
 - `--next crop` prints one [private check](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) to run in a free interactive session. It compares saved inputs and checks the first proposed sequence fit.
 - `--next additions` keeps the saved results check available if the files change. The two hERG Ki fits, C04, S01 and all 30 MoleculeACE targets passed.
-- `--next worker` checks the proposed worker against the saved results, all 16 failures and the current jobs. Use `--next mac`, `--next login` or `--next node` for one command at a time. The check leaves the live worker unchanged.
+- `--next worker` prints the same current ARC command as `--next`. Use `--next crop` for the first ordinary fit or `--next crop-status` to read the ledger and check imports without training.
+- `--next saved` repeats the 29 December check of the proposed worker against the saved results, all 16 failures and the current jobs. Use `--next mac`, `--next login` or `--next node` for one command at a time. The check leaves the live worker unchanged.
 - `--next status` prints the [ARC status command](../PAPERS_ARC_NEXT.md#check-the-queue-after-submission) for the copy already used on ARC. Use this command after submission.
 - `--next queue` prints one [ARC login command](../PAPERS_ARC_NEXT.md#check-how-many-jobs-are-needed-now) to count missing jobs across both time limits. It uses the reviewed reader outside the active checkout and leaves submission to the printed command.
 - `--topic queue` explains the waiting jobs and which estimates still need checking on ARC.
