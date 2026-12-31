@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Pruned scores by method
+
+A2 and G in progress. The [00:52 UTC count](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ag351.log) gives 75 of 505 searches recorded complete, with every required method recorded on 25 of 195 folds. The previous ARC check verified 24 folds. The [score check](../PAPERS_ARC_NEXT.md#verify-pruned-scores-and-times) reads each completed search, including results on folds with other methods still pending. Only matching folds can supply a winner across methods. A [local test](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx352c.log) used five synthetic results from the ARC version of KIRBy. Only the DDG example qualified for comparison. All 29 files were unchanged. [186 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx352e.log). The recent DDG additions and Caco-2 originals still need verification on ARC. No live changes or submissions.
+
 ## 31 December 2026 · Similarity in two nucleotide training folds
 
 A2 and G in progress. [H3K27me3 and promoter TATA](../PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) each had one training split where the first part contained only one chromosome. All 19 similarity scores were undefined there. On the first part with at least two chromosomes, all 19 scores were finite and all 81 pairs could divide ten features. These Mac checks address feature allocation only. The [ARC reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) compares the saved labels, groups, folds and ordered features. [149 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx350d.log) passed. Only H3K27me3 has a reported failure on ARC. The split choice remains open. No change to search settings or retries.
