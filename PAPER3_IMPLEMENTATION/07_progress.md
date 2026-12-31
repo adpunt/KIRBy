@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Crop packages and completed fits
+
+A2 and G in progress. The [optional ARC check](../PAPERS_LEDGER_REVIEW/crop.md#optional-crop-status-on-arc) separates live fits from proposed fits. All six imports passed on the Mac. In a separate Mac ledger with the required packages, 540 of the 660 proposals could run without external encoder files and all 660 with those files. The [143 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347h.log) passed. The status check uses an isolated copy of `4d274f9d`. The proposed first worker remains `86bad413`. ARC confirmation is pending. No live changes or submissions.
+
 ## 31 December 2026 · Crop validation inputs
 
 A2 and G in progress. [The Mac check](../PAPERS_LEDGER_REVIEW/crop.md#which-crop-fits-can-be-compared) at `d04153d6` built 18 of 22 Crop inputs and matched 34 of 53 possible additions on each of five training folds. Four settings require trained encoders. Of the 660 proposed fits, the separate local trial had one verified result. The [117 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx346g.log) passed. ARC verification of the ordinary request remains pending. No production settings, attempts or jobs changed.
