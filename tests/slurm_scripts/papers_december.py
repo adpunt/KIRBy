@@ -28,6 +28,7 @@ WORKER = 'c9547b2583a91ce9dcc743997d6ec72b9fd46394'
 C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
 CROP_CHECK = '86bad4130e2e4ee9937630d6a002ff457b9d6699'
 CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
+CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
 CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
 CROP_SESSION = 'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'
@@ -440,12 +441,23 @@ def c01(*, apply=False):
         print(command('c01'))
 
 
-def _crop_files(folder):
-    for name in ('check.py', 'first.py', 'ordinary.py', 'requests.json'):
+def _crop_files(folder, version=CROP_CHECK):
+    names = ('check.py', 'first.py', 'ordinary.py', 'requests.json')
+    if version == CROP_STATUS:
+        names += ('availability.py', 'coverage.py')
+    for name in names:
         path = folder / CROP_FILES / name
         if (path.resolve() != path or not path.is_file()
-                or git('hash-object', '--no-filters', str(path)) != git('rev-parse', f'{CROP_CHECK}:{CROP_FILES / name}')):
+                or git('hash-object', '--no-filters', str(path)) != git('rev-parse', f'{version}:{CROP_FILES / name}')):
             raise ValueError(f'Check the private Crop file {name}. No fit started.')
+
+
+def crop_status():
+    """Read saved fits and test the imports in a separate checkout. Never install this revision."""
+    interactive(CROP_SESSION)
+    folder = private_copy(CROP_STATUS)
+    _crop_files(folder, CROP_STATUS)
+    run([*PY, '-m', 'PAPERS_LEDGER_REVIEW.crop_arc.availability', CROP_STATUS], folder=folder, read_error=True)
 
 
 def check_crop():
@@ -533,7 +545,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
                    choices=['status', 'details', 'searches', 'queue', 'install', 'review',
-                            'retries', 'c04', 'c01-check', 'c01', 'groups', 'crop-check', 'crop', 'crop-install'])
+                            'retries', 'c04', 'c01-check', 'c01', 'groups',
+                            'crop-status', 'crop-check', 'crop', 'crop-install'])
     p.add_argument('id', nargs='?')
     p.add_argument('--details', action='store_true', help='read individual job progress only')
     a = p.parse_args(argv)
@@ -563,6 +576,8 @@ def main(argv=None):
         details()
     elif a.action == 'c01-check':
         check_c01(head, a.id)
+    elif a.action == 'crop-status':
+        crop_status()
     elif a.action == 'crop-check':
         check_crop()
     elif a.action in ('crop', 'crop-install'):

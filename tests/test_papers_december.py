@@ -435,6 +435,50 @@ def test_crop_uses_only_the_checked_private_code(shell, monkeypatch, changed):
     assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
 
 
+@pytest.mark.parametrize('changed', [None, 'availability.py', 'coverage.py', 'requests.json'])
+def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch, changed):
+    with pytest.raises(ValueError, match='cpus-per-task=4 --mem=16G'):
+        arc.main(['crop-status'])
+    session(monkeypatch)
+    with pytest.raises(SystemExit):
+        arc.main(['crop-status', '0' * 20])
+    with pytest.raises(ValueError, match='worker revision'):
+        arc.install(arc.OLD, target=arc.CROP_STATUS)
+    folder = arc.RUN.parent / ('preview_' + arc.CROP_STATUS)
+    files = folder / arc.CROP_FILES
+    files.mkdir(parents=True)
+    names = ('check.py', 'first.py', 'ordinary.py', 'requests.json', 'availability.py', 'coverage.py')
+    for name in names:
+        (files / name).write_text('changed' if name == changed else 'checked')
+    original = arc.git
+    verified = []
+    calls = []
+
+    def git(*args):
+        if args[0] == 'hash-object':
+            assert args[1] == '--no-filters'
+            return arc.Path(args[-1]).read_text()
+        if args[0] == 'rev-parse' and args[1] != 'HEAD':
+            assert args[1].startswith(arc.CROP_STATUS + ':' + str(arc.CROP_FILES) + '/')
+            verified.append(arc.Path(args[1]).name)
+            return 'checked'
+        return original(*args)
+
+    monkeypatch.setattr(arc, 'git', git)
+    monkeypatch.setattr(arc, 'private_copy', lambda version: folder if version == arc.CROP_STATUS else pytest.fail())
+    monkeypatch.setattr(arc, 'run', lambda args, **options: calls.append((args, options)))
+    if changed:
+        with pytest.raises(ValueError, match='private Crop file'):
+            arc.main(['crop-status'])
+        assert not calls
+    else:
+        arc.main(['crop-status'])
+        assert set(verified) == set(names)
+        assert calls == [([*arc.PY, '-m', 'PAPERS_LEDGER_REVIEW.crop_arc.availability', arc.CROP_STATUS],
+                          dict(folder=folder, read_error=True))]
+    assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
+
+
 def test_independent_c01_opens_only_after_its_own_review(shell, monkeypatch, capsys):
     session(monkeypatch)
     monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
