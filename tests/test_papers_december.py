@@ -344,6 +344,13 @@ def test_two_independent_checks_before_release(shell, monkeypatch, capsys):
     assert not any('paper3' in args or '--preview-id' in args for args in shell)
 
 
+def test_optional_c04_run_needs_the_larger_allocation(shell, monkeypatch, capsys):
+    monkeypatch.setattr(arc, 'selected', lambda: {'c04'})
+    arc.c04(apply=True)
+    out = capsys.readouterr().out
+    assert '8 CPUs and 64G' in out and '--interactive-distances start' in out
+
+
 def test_one_unavailable_review_does_not_suppress_the_other(shell, monkeypatch, capsys):
     monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
     session(monkeypatch)
@@ -1248,7 +1255,9 @@ def test_crop_checks_again_before_installation_and_requires_id_to_start(crop_rel
     assert arc.command('crop', state.token) in capsys.readouterr().out
     state.calls.clear()
     arc.main(['crop-install'])
+    capsys.readouterr()
     arc.main(['crop', state.token])
+    assert arc.command() in capsys.readouterr().out.splitlines()
     arc.main(['install'])
     assert state.calls == ['preview', 'add']
     assert state.head == arc.CROP_CHECK

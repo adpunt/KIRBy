@@ -32,7 +32,7 @@ CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
 CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
 BEANS_CHECK = '4fbaa0cc11f26daad8a3b807b6e718618bbb3538'
 CROP_FIT = 'fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7'
-SCORES = 'd9026374b026644589336abf3257b665bbc06693'
+SCORES = '4f5283f3b85f864a40f38e30d1a97b9ca934b87c'
 CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
 CROP_SESSION = 'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'
@@ -419,7 +419,7 @@ def c04(apply=False):
         print('To open only C04 from Paper 2, run')
         print(command('c04'))
     elif apply and selected() == {'c04'}:
-        print('To run one fresh C04 calculation inside a free ARC interactive allocation')
+        print('Queued CPU workers can take C04. For an optional interactive calculation use 8 CPUs and 64G.')
         print('cd ' + str(REPO) + ' && bash tests/slurm_scripts/papers_worker.sh --run '
               + str(RUN) + ' --interactive-distances start')
 
@@ -723,6 +723,8 @@ def crop_request(head, token=None, *, update=False):
     _crop_files(REPO)
     result = _run_crop(source, REPO, *([token] if token else []))
     if token:
+        print('On ARC login, check waiting jobs and the remaining experiments with')
+        print(command())
         return
     ids = re.findall(r'^Preview only \| ([a-f0-9]{20}) \| no changes or submissions$', result, re.M)
     if len(ids) == 1:
