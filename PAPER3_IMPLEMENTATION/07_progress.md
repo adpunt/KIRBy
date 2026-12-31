@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · Crop validation inputs
+
+A2 and G in progress. [The Mac check](../PAPERS_LEDGER_REVIEW/crop.md#which-crop-fits-can-be-compared) at `d04153d6` built 18 of 22 Crop inputs and matched 34 of 53 possible additions on each of five training folds. Four settings require trained encoders. Of the 660 proposed fits, the separate local trial had one verified result. The [117 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx346g.log) passed. ARC verification of the ordinary request remains pending. No production settings, attempts or jobs changed.
+
 ## 31 December 2026 · RoBo6 comparisons in the initial sweep
 
 A2 and G in progress. [The shared checks](../PAPERS_LEDGER_REVIEW/inputs.md) verify the required additions on each training fold and keep published test results separate. [117 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx345i.log) at `2cd2b6ae`. The [private audit, report and preview](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx345j.log) verified three local fits on the same 23 validation samples and kept all 39 existing tasks. The worker classified 9 correctly from 21 features, 9 from mean phase and 10 from their combination. These are diagnostic results. The corresponding ARC fits are unverified. The ordinary Crop check remains first. The pinned Crop worker, December ledger and queue are unchanged.
