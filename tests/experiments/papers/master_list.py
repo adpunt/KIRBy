@@ -982,8 +982,8 @@ def _arc_command(action='all'):
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
               'git --no-pager show 16afc524b826:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
-    crop = (prefix + 'git --no-pager show bcce20ed6b9e:PAPERS_LEDGER_REVIEW/crop_arc/run.sh '
-            '| bash -s -- bcce20ed6b9e preview')
+    crop = (prefix + 'git --no-pager show 31dc57951006:PAPERS_LEDGER_REVIEW/crop_arc/run.sh '
+            '| bash -s -- 31dc57951006 preview')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),

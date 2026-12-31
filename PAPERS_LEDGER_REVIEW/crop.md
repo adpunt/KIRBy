@@ -68,10 +68,14 @@ The [preview](crop_arc/first.py) checks the saved job, memory, ordered training 
 Use the following command inside an ARC interactive session. It reads the December counts, keeps the private plan closed and never starts fitting. An ordinary fit starts with no score. The earlier diagnostic cannot supply its production result.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show bcce20ed6b9e:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- bcce20ed6b9e preview
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show 31dc57951006:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- 31dc57951006 preview
 ```
 
 The other 659 requests remain in the full comparison list. The 330 additions still need starting fits. Model selection remains closed. [Mac evidence](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/pr331b.log) · [Tests](../tests/test_papers_crop_arc.py)
+
+**31 December · first ordinary fit on the Mac.** A private ledger with [all 39 original tasks and one Crop request](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ordinary335e.log) passed verification. The 200-tree QUANT fit took 20.31 seconds and classified 1,046 of 1,439 validation samples correctly. Training IDs, validation IDs, labels, feature names, predictions and probabilities matched the Mac diagnostic exactly. Asking the worker for more work left the attempt count at one. Selection stayed closed.
+
+A separate ledger with Crop alone failed the audit because the 39 original tasks were missing. Preserve them when adding Crop. The [preview](crop_arc/first.py) counts a timeout only when the worker records the fit limit. A process can also exit with code 124 for a different reason.
 
 ### Checks before the first Crop fits
 

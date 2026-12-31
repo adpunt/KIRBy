@@ -202,7 +202,7 @@ The preview covers ready calculations only. It counts waiting jobs by memory and
 **31 December.** The [private fit](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) passed in 25.84 seconds. Use this [read-only preview](PAPERS_LEDGER_REVIEW/crop.md#can-one-checked-fit-start-separately) in an ARC interactive session. The Mac reader prints the same command with `--next crop`.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show bcce20ed6b9e:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- bcce20ed6b9e preview
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show 31dc57951006:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- 31dc57951006 preview
 ```
 
 The preview reads the current initial sweep counts from the December ledger. It checks the stored result against the approved time limit and compares the 200-tree predictions with the Mac. The separate plan stays closed. No fit runs and no jobs are submitted.
