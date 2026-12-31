@@ -13,6 +13,9 @@ from test_papers_paper2_start import december  # noqa: F401
 from test_papers_retry_failed_searches import CHECK, KEY, TASK, example, matching_worker  # noqa: F401
 
 
+_RUN = arc.run
+
+
 def _write_split(cfg, task, fold, **changes):
     from experiments.papers import search_inputs
     _, path = search_inputs._paths(cfg, task, 'pruned', fold)
@@ -304,12 +307,56 @@ def test_queue_prints_one_command_for_the_current_request_only(shell, monkeypatc
     out = capsys.readouterr().out
     assert out.count('--preview-id') == 1
     line, = (s for s in out.splitlines() if '--preview-id' in s)
-    assert '--dry-run' not in line
-    assert '--ahead 0' in line and line.endswith('--preview-id 1234567890abcdef')
-    assert 'source ./setup.sh' in line
+    assert shlex.split(line) == ['python3', '-B', str(arc.HERE), 'queue', '--preview-id',
+                                 '1234567890abcdef']
     assert len(shell) == 1 and '--preview-id' not in shell[0]
     assert ('--dry-run' in shell[0]) == (version != arc.OLD)
-    assert str(arc.RUN) in line or str(arc.QUEUE) in line
+
+
+@pytest.mark.parametrize('version', [arc.OLD, arc.WORKER])
+@pytest.mark.parametrize('rejected', [True, False])
+def test_receipts_preserve_all_ids_offscreen(shell, monkeypatch, capsys, version, rejected):
+    monkeypatch.setattr(arc, 'revision', lambda: version)
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-login02')
+    receipts = ''.join(f'submitted {i};arc\n' for i in range(10000, 10400))
+    token = '1234567890abcdef'
+    confirmed = [x for x in arc.queue_args(version, status=False) if x != '--dry-run']
+    confirmed.extend(['--preview-id', token])
+
+    def send(args, *, cwd, stdout, stderr, check):
+        shell.append(args)
+        assert args[-len(confirmed):] == confirmed and len(args) == 4 + len(confirmed)
+        assert args[0:2] == ['bash', '-c'] and args[3] == 'papers'
+        assert cwd == arc.REPO and check and stderr == subprocess.STDOUT
+        stdout.write(receipts)
+        if rejected:
+            stdout.write('FAILED: unavailable\n')
+            raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(arc, 'run', _RUN)
+    monkeypatch.setattr(subprocess, 'run', send)
+    if rejected:
+        with pytest.raises(ValueError, match='coverage'):
+            arc.main(['queue', '--preview-id', token])
+    else:
+        arc.main(['queue', '--preview-id', token])
+    assert len(shell) == 1
+    text = capsys.readouterr().out
+    assert len(text.splitlines()) <= 4 and '10000' not in text
+    assert f'400 | failures reported | {int(rejected)}' in text
+    log, = arc.RUN.parent.glob('queue_*.log')
+    assert log.read_text().startswith(receipts)
+
+
+def test_no_implicit_submission_from_status_or_interactive_job(shell, monkeypatch):
+    token = ['--preview-id', 'a' * 16]
+    for args in [token, ['status', *token], ['counts', *token], ['queue', '--preview-id', 'bad']]:
+        with pytest.raises(SystemExit):
+            arc.main(args)
+    session(monkeypatch)
+    with pytest.raises(ValueError, match='ARC login'):
+        arc.main(['queue', *token])
+    assert not shell
 
 
 def test_changed_queue_reader_refused_before_launch(shell):
@@ -417,34 +464,38 @@ def test_underlying_reader_gets_the_project_environment(tmp_path, monkeypatch, c
 
 
 
-def test_status_shows_only_affected_jobs_on_a_new_reading(shell, monkeypatch, capsys):
-    cases = ('Progress | 3 active | 2 needing attention\n',
-             'Progress | 3 running units | 2 needing attention\n'
-             'SLOW 1 | WALL RISK 2\n'
-             'SLOW, WALL RISK | qm9 search_pruned search_f0 | arc job 10 interactive | wall left 5 min\n'
-             'FAILED FIT, WALL RISK | qm9_alpha search_pruned search_f1 | arc job 11 medium | wall left 4 min\n'
-             'adme_hlm search_pruned search_f4 | arc job 12 | wall left 3 h\n')
-    orig = arc.run
+@pytest.mark.parametrize('args', [[], ['counts'], ['details'], ['--details']])
+def test_queue_displays_totals_only_even_for_hundreds_of_jobs(shell, monkeypatch, capsys, args):
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(
+        {'searches': {'pruned': {'augmentation': ['capped', 'uncapped']}}}))
+    ids = ', '.join(f'arc:{i}' for i in range(10000, 10400))
 
-    def read(args, **kw):
-        if '--details' in args:
-            shell.append(args)
-            assert kw.get('silent') and '--track' not in args
-            return cases[1]
-        return orig(args, **kw) + cases[0]
+    def read(command, **kw):
+        shell.append(command)
+        assert kw['capture'] and kw['silent'] and kw['read_error']
+        return ('Remaining | 400 confirmed active | 338 ready | 3,688 cannot start now\n'
+                'Now | 64G | 338 calculations | 377 waiting ARC jobs | 338 matched | '
+                '0 uncovered | 306 without measured times\n'
+                'Progress | 400 active | 400 needing attention\n'
+                f'WALL RISK | 400 affected | {ids}\n'
+                'Use --details to see every job\n' +
+                'SLOW | qm9 search_pruned search_f0 | arc job 1234 interactive | wall left 5 min\n' * 400)
 
     monkeypatch.setattr(arc, 'run', read)
-    arc.main([])
+    arc.main(args)
     out = capsys.readouterr().out
-    assert 'arc job 10 interactive | wall left 5 min' in out and 'arc job 11' in out and 'arc job 12' not in out
-    assert not any('--apply' in a or '--preview-id' in a for a in shell)
+    assert '377 waiting ARC jobs' in out and '338 ready' in out and 'WALL RISK | 400 affected' in out
+    assert all(token not in out for token in ('arc:', 'arc job ', 'wall left', '--details'))
+    assert len(shell) == (1 if args else 2) and all('--details' not in request for request in shell)
+    assert ('--track' in shell[0]) == (not args) and '--track' not in shell[-1]
+    if args:
+        assert len(out.splitlines()) == 4 and max(map(len, out.splitlines())) < 160
 
 
 @pytest.mark.parametrize('args', [['--details'], ['details']])
-def test_details_call_uses_the_installed_command_without_track(shell, args):
+def test_old_details_command_uses_only_totals_without_tracking(shell, args):
     arc.main(args)
-    assert len(shell) == 1 and shell[0][-4:] == ['status', '--run', str(arc.RUN), '--details']
-    assert shell[0][2].endswith('queue_ledgers.py')
+    assert len(shell) == 1 and shell[0] == [*arc.PY, str(arc.QUEUE), '--status']
 
 
 def test_first_check_can_run_in_a_private_copy_while_workers_are_active(shell, monkeypatch, capsys):
@@ -878,8 +929,8 @@ def test_latest_full_status_clears_an_outdated_warning(shell, monkeypatch, capsy
     orig = arc.run
 
     def read(args, **kw):
-        if '--details' in args:
-            return ('Progress | 1 running unit | 0 needing attention\n'
+        if '--status' in args and '--track' not in args:
+            return ('Progress | 1 active | 0 needing attention\n'
                     'qm9 search_pruned search_f0 | arc job 10 interactive | elapsed 5 min\n')
         return orig(args, **kw) + 'Progress | 1 active | 1 needing attention\n'
 
@@ -921,13 +972,50 @@ def test_latest_status_does_not_suggest_adding_the_same_searches_twice(shell, ca
     assert len(shell) == 1 and '--preview-id' not in out
 
 
-def test_warning_count_and_job_lines_differ(shell, monkeypatch, capsys):
-    report = ('Progress | 2 running units | 1 needing attention\n'
-              'CHECK JOB | recap unavailable\n')
-    monkeypatch.setattr(arc, 'run', lambda *args, **kwargs: report)
-    arc.details(warnings_only=True)
-    out = capsys.readouterr().out
-    assert arc.command('details') in out and 'cleared' not in out
+def test_failed_queue_check_cannot_dump_job_output(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(arc, 'REPO', tmp_path)
+    monkeypatch.setattr(arc, 'queue_args', lambda head, status: ['reader', '--status', '--track'])
+    many = 'JobId=1234\n' * 5000
+
+    def failed(command, **kw):
+        assert kw['stderr'] == kw['stdout'] == subprocess.PIPE
+        return subprocess.CompletedProcess(command, 1, stdout=many, stderr=many)
+    monkeypatch.setattr(subprocess, 'run', failed)
+    with pytest.raises(subprocess.CalledProcessError):
+        arc.queue_counts(arc.OLD)
+    out, err = capsys.readouterr()
+    assert out == '' and len(err.splitlines()) == 1 and 'JobId' not in err
+
+
+@pytest.mark.parametrize('value', [None, '', ' ', '0', '000', 'all', '-1', '1,2', '1_2', '１２'])
+def test_allocation_never_queries_without_one_job(monkeypatch, value, capsys):
+    session(monkeypatch)
+    if value is None:
+        monkeypatch.delenv('SLURM_JOB_ID')
+    else:
+        monkeypatch.setenv('SLURM_JOB_ID', value)
+    monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: pytest.fail('Unexpected request'))
+    arc.main(['allocation'])
+    assert capsys.readouterr().out == 'No ARC interactive allocation confirmed in this shell.\n'
+
+
+def test_allocation_reads_only_the_current_job(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-c297')
+    reply = '123|interactive|RUNNING|1:20:00|4|16G|arc-c297\n'
+
+    def read(command, **kw):
+        assert command[:4] == ['squeue', '-h', '-j', '123']
+        assert kw['stderr'] == subprocess.PIPE and kw['timeout'] == 30
+        return reply
+    monkeypatch.setattr(subprocess, 'check_output', read)
+    arc.main(['allocation'])
+    assert capsys.readouterr().out == 'Current ARC session | 1:20:00 left | 4 CPUs | 16G memory\n'
+    for wrong in [reply * 500, reply.replace('123|', '124|'), reply.replace('arc-c297', 'arc-c296')]:
+        reply = wrong
+        with pytest.raises(ValueError, match='one running allocation'):
+            arc.main(['allocation'])
+        assert not capsys.readouterr().out
 
 
 @pytest.mark.parametrize('ready,waiting,n,gap', [
@@ -941,7 +1029,7 @@ def test_uncovered_work_gets_a_fresh_preview_on_login_only(shell, monkeypatch, c
     arc.queue_advice(report, arc.OLD)
     out = capsys.readouterr().out
     assert f'{gap:,} of {ready:,}' in out
-    assert out.count('--preview-id') == 1 and '--ahead 0' in out
+    assert out.count('--preview-id') == 1 and ' queue --preview-id ' in out
     assert len(shell) == 1 and '--preview-id' not in shell[0]
     session(monkeypatch)
     arc.queue_advice(report, arc.OLD)

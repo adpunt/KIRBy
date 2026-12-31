@@ -28,12 +28,14 @@ VIEWS = next(job for job in early.CASES if job[-1] == 'reps')
 
 def allocation(source, *, group_check=False, c01_task=None, crop_task=None, beans_check=False):
     """Check the actual allocation even if a previous shell exported Slurm variables."""
+    job = os.environ.get('SLURM_JOB_ID', '')
+    if not re.fullmatch('[1-9][0-9]*', job):
+        raise ValueError('Use an interactive ARC CPU allocation with one job ID')
     early.session(source)
-    job = os.environ['SLURM_JOB_ID']
-    if not job.isdigit() or resources.allocation(os.environ) != 'cpu':
+    if resources.allocation(os.environ) != 'cpu':
         raise ValueError('Use an interactive ARC CPU allocation')
     record = subprocess.check_output(['scontrol', 'show', 'job', job, '-o'],
-                                     timeout=30, text=True)
+                                     timeout=30, text=True, stderr=subprocess.PIPE)
     if len(record.strip().splitlines()) != 1:
         raise ValueError('Cannot verify one interactive allocation')
     fields = dict(word.split('=', 1) for word in record.split() if '=' in word)

@@ -65,15 +65,25 @@ def revision():
     return head
 
 
-def run(args, *, capture=False, silent=False, folder=None, read_error=False):
+def run(args, *, capture=False, silent=False, folder=None, read_error=False, log=None):
     """Use the same environment as the workers. Never evaluate pasted output."""
     setup = ('export KIRBY_SKIP_INSTALLS=1\n'
              'source ./setup.sh >&2 || exit 1\n'
              'export PYTHONPATH="$PWD/src:$PWD/tests"\n'
              'exec "$@"')
+    if log is not None:
+        return subprocess.run(['bash', '-c', setup, 'papers', *args], cwd=folder or REPO,
+                              stderr=subprocess.STDOUT, stdout=log, check=True)
     p = subprocess.run(['bash', '-c', setup, 'papers', *args], cwd=folder or REPO,
                        stderr=subprocess.PIPE if read_error else None,
                        stdout=subprocess.PIPE if capture else None, text=True)
+    # Never send a failed queue check's raw output to the terminal.
+    if silent and ('--status' in args or 'status' in args or '--ahead' in args):
+        if p.returncode:
+            print(f'Queue check stopped with exit code {p.returncode}. No submission requested.',
+                  file=sys.stderr)
+        p.check_returncode()
+        return p.stdout
     if p.stderr and silent and read_error and not p.returncode:
         for line in p.stderr.splitlines():
             if not line.startswith(('Activated venv:', '[setup.sh]', '    splitter, grouped = ',
@@ -104,21 +114,67 @@ def queue_args(head, *, status):
 
 def queue_preview(head):
     args = queue_args(head, status=False)
-    message = run(args, capture=True, silent=True)
-    # Include the project environment when printing a command for another shell.
+    message = run(args, capture=True, silent=True, read_error=True)
+    # One count and at most one estimate per wall time. Never echo commands or pending IDs.
+    displayed = set()
     for line in message.splitlines():
-        if not line.startswith(('sbatch ', 'No submission yet.', 'python3 -Bu ', 'Preview only | ')):
+        if len(line) > 165 or not line.isprintable():
+            continue
+        estimate = re.fullmatch(r'\d+ jobs? on arc (long|medium), [0-9:-]+, \d+ CPUs, '
+                                r'\d+G, estimated start [A-Za-z0-9 :+.-]+', line)
+        if estimate:
+            key = estimate[1]
+        elif re.fullmatch(r'\d+ waiting ARC jobs \| \d+ ready calculations \| \d+ uncovered \| '
+                          r'longer jobs needed \d+ \| \d+ without matching times', line):
+            key = 'waiting'
+        elif line in ('Nothing to submit. No jobs held or released.',
+                      'Enough waiting jobs for all ready work.',
+                      'No additional jobs requested. Nothing submitted.'):
+            key = 'covered'
+        else:
+            continue
+        if key not in displayed:
             print(line)
+            displayed.add(key)
     ids = re.findall(r'^Preview only \| ([1-9]\d*) additional ARC jobs \| --preview-id ([0-9a-f]{16})$',
                      message, re.M)
     if len(ids) == 1:
         count, token = ids[0]
-        args = [arg for arg in args if arg != '--dry-run']
         print(f'ARC login | to request the {count} additional jobs shown above')
-        print('cd ' + str(REPO) + ' && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && '
-              + shlex.join([*args, '--preview-id', token]))
+        print(command('queue', '--preview-id', token))
+    elif 'covered' not in displayed and 'waiting' not in displayed:
+        print('No confirmed request from the queue preview. Nothing submitted.')
     print('If the queue changes, get a fresh preview with')
     print(command('queue'))
+
+
+def request_jobs(head, token):
+    """Run only the reviewed request. Leave receipts on ARC even after a partial submission."""
+    if os.environ.get('SLURM_JOB_ID') or not re.fullmatch(r'arc-login\d+', socket.gethostname().split('.')[0]):
+        raise ValueError('Use ARC login for the reviewed request.')
+    args = [x for x in queue_args(head, status=False) if x != '--dry-run']
+    with tempfile.NamedTemporaryFile(mode='w+', prefix='queue_', suffix='.log',
+                                     dir=RUN.parent, delete=False) as log:
+        print(f'ARC submission log | {log.name}', flush=True)
+        try:
+            run([*args, '--preview-id', token], log=log)
+        except subprocess.CalledProcessError:
+            failed = True
+        else:
+            failed = False
+        log.seek(0)
+        confirmed, rejected = set(), 0
+        for line in log:
+            match = re.fullmatch(r'submitted ([0-9]+)(?:;arc)?', line.strip())
+            if match:
+                confirmed.add(match[1])
+            elif line.startswith('FAILED:'):
+                rejected += 1
+    print(f'ARC jobs confirmed | {len(confirmed)} | failures reported | {rejected}')
+    if failed or rejected:
+        raise ValueError('Check current coverage before requesting more jobs with\n' + command('counts'))
+    print('Check current coverage with')
+    print(command('counts'))
 
 
 def queue_advice(message, head):
@@ -360,7 +416,7 @@ def recorded_progress(cfg):
 def interactive(session=SESSION):
     env = os.environ
     if (env.get('SLURM_CLUSTER_NAME') != 'arc' or env.get('SLURM_JOB_PARTITION') != 'interactive'
-            or not env.get('SLURM_JOB_ID', '').isdigit()):
+            or not re.fullmatch('[1-9][0-9]*', env.get('SLURM_JOB_ID', ''))):
         raise ValueError('Run inside an ARC interactive allocation. From ARC login use\n' + session)
 
 
@@ -378,7 +434,7 @@ def install(head, *, target=WORKER):
     if head == CROP_CHECK and target != CROP_CHECK:
         print('The installed worker already includes the search fixes. Keep the Crop code.')
         return
-    if head != target and not idle(run(queue_args(head, status=True), capture=True)):
+    if head != target and not idle(queue_counts(head, track=True)):
         raise ValueError('Leave the active worker unchanged. Check the queue again with\n' + command())
     # The installer checks the original local edits, the separate copy, all
     # saved original folds and current claims before a fast-forward.
@@ -431,33 +487,66 @@ def selected():
     return names | ({'c01'} if early.get('c01_tasks') else set())
 
 
-def details(*, warnings_only=False):
-    """Use the production reader, which supports per-job details on all three revisions."""
-    args = [*PY, str(SCRIPTS / 'queue_ledgers.py'), 'status', '--run', str(RUN), '--details']
-    out = run(args, capture=True, silent=warnings_only)
-    if not warnings_only:
-        return
-    lines = out.splitlines()
-    for i, line in enumerate(lines):
-        progress = re.fullmatch(r'Progress \| \d+ running units? \| (\d+) needing attention', line)
-        if not progress:
-            continue
-        print('Current job details')
-        shown = 0
-        for record in lines[i + 1:]:
-            fields = record.split(' | ')
-            if (len(fields) >= 4 and re.fullmatch('[A-Z ,]+', fields[0])
-                    and re.fullmatch(r'(?:arc|htc) job \d+(?: \S+)?|job unknown', fields[2])):
-                print(record)
-                shown += 1
-        if progress[1] == '0':
+def queue_counts(head, *, track=False):
+    """Keep the complete response for checks. Print only totals, even for older readers."""
+    args = queue_args(head, status=True)
+    if not track:
+        args.remove('--track')
+    message = run(args, capture=True, silent=True, read_error=True)
+    if track and re.search(r'^Progress \| \d+ active \| [1-9]\d* needing attention$', message, re.M):
+        again = run([arg for arg in args if arg != '--track'], capture=True, silent=True, read_error=True)
+        if re.search(r'^Progress \| \d+ active \| 0 needing attention$', again, re.M):
             print('Warnings cleared on the second reading.')
-        elif shown != int(progress[1]):
-            print('For the full progress report, run')
-            print(command('details'))
+        message = again
+    totals, warnings = {}, {}
+    for line in message.splitlines():
+        # The brief Slurm report can still include every affected job ID on one line.
+        warning = re.fullmatch(r'(CHECK CPU|CHECK JOB|CHECK LOG|CHECK PROGRESS|FAILED FIT|'
+                               r'QUIET|SLOW|WALL RISK) \| (\d{1,9}) affected(?: \| .*)?', line)
+        if warning:
+            warnings[warning[1]] = warning[2]
+        elif len(line) < 160 and re.fullmatch(
+                r'Remaining \| [\d,]+ confirmed active \| [\d,]+ ready \| [\d,]+ cannot start now'
+                r'|Now \| 64G \| [\d,]+ calculations? \| [\d,]+ waiting ARC jobs?'
+                r'(?: \| [\d,]+ matched \| [\d,]+ uncovered \| [\d,]+ without measured times)?'
+                r'|Progress \| [\d,]+ active \| [\d,]+ needing attention', line):
+            key = line.partition(' | ')[0]
+            if key in totals:
+                raise ValueError('More than one queue reading. Check again.')
+            totals[key] = line
+    for line in totals.values():
+        print(line)
+    if warnings:
+        print(' · '.join(f'{name} | {count} affected' for name, count in warnings.items()))
+    if 'changed during' in message.lower():
+        print('Work changed during the check. Repeat the count before requesting more jobs.')
+    if not totals:
+        print('No queue totals available. Check the December run.')
+    return message
+
+
+def allocation():
+    """Show the resources of the current interactive shell only."""
+    job = os.environ.get('SLURM_JOB_ID', '')
+    if (not re.fullmatch('[1-9][0-9]*', job) or os.environ.get('SLURM_CLUSTER_NAME') != 'arc'
+            or os.environ.get('SLURM_JOB_PARTITION') != 'interactive'):
+        print('No ARC interactive allocation confirmed in this shell.')
         return
-    print('For the individual job details, run')
-    print(command('details'))
+    try:
+        result = subprocess.check_output(
+            ['squeue', '-h', '-j', job, '-o', '%i|%P|%T|%L|%C|%m|%N'],
+            text=True, stderr=subprocess.PIPE, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('Cannot check the current ARC allocation.') from None
+    fields = result.strip().split('|')
+    if (len(fields) != 7 or fields[:3] != [job, 'interactive', 'RUNNING']
+            or not re.fullmatch('[0-9:-]{4,16}', fields[3])
+            or not re.fullmatch('[1-9][0-9]{0,5}', fields[4])
+            or not re.fullmatch('[0-9]{1,12}[MGT]?', fields[5])
+            or fields[6].split('.')[0] != socket.gethostname().split('.')[0]
+            or not re.fullmatch(r'arc-c[0-9]+(?:\.[a-zA-Z0-9.-]+)?', fields[6])):
+        raise ValueError('Cannot verify one running allocation on this ARC node.')
+    print(f'Current ARC session | {fields[3]} left | {fields[4]} CPUs | {fields[5]} memory')
 
 
 def private_copy(version=WORKER):
@@ -490,17 +579,6 @@ def ginkgo_command(names, *, resume):
                           '--resume-task' if resume else '--pause-task', *names, '--apply']))
 
 
-def group_queue(head):
-    status = run([x for x in queue_args(head, status=True) if x != '--track'],
-                 capture=True, silent=True, read_error=True)
-    for line in status.splitlines():
-        if line.startswith(('Remaining | ', 'Now | 64G |', 'Progress | ')):
-            print(line)
-        elif line.startswith(('SLOW | ', 'WALL RISK | ')):
-            print(' | '.join(line.split(' | ')[:2]))
-    return status
-
-
 def group_check(head, token=None):
     """A private copy can verify predictions while the earlier worker is busy."""
     interactive()
@@ -514,7 +592,7 @@ def group_check(head, token=None):
         output = run(args, capture=True, silent=True, folder=folder, read_error=True)
     except subprocess.CalledProcessError:
         if not token:
-            group_queue(head)
+            queue_counts(head)
         raise
     previews = re.findall(r'^Preview only \| (\d+) group retries \| --apply ([0-9a-f]{20})$', output, re.M)
     summary = any(line.startswith('Failed | ') for line in output.splitlines())
@@ -532,7 +610,7 @@ def group_check(head, token=None):
         raise ValueError('The split check did not finish. Review the output before retrying.')
     if head not in CHECKED_WORKERS:
         print(f'Private check only. ARC still uses {head[:8]}. No changes to the ledger or jobs.')
-        status = group_queue(head)
+        status = queue_counts(head)
         if idle(status):
             print('To verify and install the corrected worker and check the failures again')
             print(command('install') + ' && ' + command('groups'))
@@ -710,7 +788,7 @@ def crop_request(head, token=None, *, update=False):
         if len(re.findall(r'^Checked Crop job \d+ and one proposed CPU fit\. No changes or submissions\.$',
                           result, re.M)) != 1:
             raise ValueError('Check the private report before installing the Crop worker')
-        status = group_queue(head)
+        status = queue_counts(head)
         if not idle(status):
             print('Keep the current workers. Check again after they finish with')
             print(command('crop'))
@@ -855,12 +933,16 @@ def private_checks(head):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
-                   choices=['status', 'details', 'checks', 'scores', 'searches', 'queue', 'install', 'review',
+                   choices=['status', 'counts', 'allocation', 'details', 'checks', 'scores', 'searches', 'queue', 'install', 'review',
                             'retries', 'c04', 'c01-check', 'c01', 'groups',
                             'crop-status', 'crop-check', 'crop', 'crop-install', 'beans-check'])
     p.add_argument('id', nargs='?')
-    p.add_argument('--details', action='store_true', help='read individual job progress only')
+    p.add_argument('--preview-id', help='request the additional jobs printed by queue')
+    p.add_argument('--details', action='store_true', help='show queue counts only')
     a = p.parse_args(argv)
+    if a.preview_id is not None and (a.action != 'queue' or a.id is not None
+                                     or not re.fullmatch('[0-9a-f]{16}', a.preview_id)):
+        p.error('Use only the preview ID printed by the queue check.')
     if a.details:
         if a.action != 'status' or a.id is not None:
             p.error('Use --details alone to check running jobs.')
@@ -873,8 +955,12 @@ def main(argv=None):
         p.error('Only searches, retries, groups and crop take a reviewed preview ID.')
     if a.action == 'retries' and not a.id:
         p.error('Check the current failed searches with the review command first.')
+    if a.action == 'allocation':
+        return allocation()
     head = revision()
     if a.action == 'queue':
+        if a.preview_id:
+            return request_jobs(head, a.preview_id)
         try:
             queue_preview(head)
         except subprocess.CalledProcessError:
@@ -883,8 +969,8 @@ def main(argv=None):
             raise
     elif a.action == 'groups':
         group_check(head, a.id)
-    elif a.action == 'details':
-        details()
+    elif a.action in ('counts', 'details'):
+        queue_counts(head)
     elif a.action == 'checks':
         private_checks(head)
     elif a.action == 'scores':
@@ -902,12 +988,7 @@ def main(argv=None):
     elif a.action == 'searches':
         searches(a.id)
     elif a.action == 'status':
-        message = run(queue_args(head, status=True), capture=True)
-        if re.search(r'^Progress \| \d+ active \| [1-9]\d* needing attention$', message, re.M):
-            try:
-                details(warnings_only=True)
-            except subprocess.CalledProcessError:
-                print('The detailed check stopped. To repeat it use', command('details'))
+        message = queue_counts(head, track=True)
         cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
         counted = recorded_progress(cfg)
         chromosome_inputs(cfg)

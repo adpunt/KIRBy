@@ -52,6 +52,22 @@ def test_wrong_allocation_cannot_create_check(source, monkeypatch, change):
     assert not list(source.parent.glob('check_early_*'))
 
 
+@pytest.mark.parametrize('job', [None, '', ' ', 'all', '0', '-1', '1,2', '2_3', '１２'])
+def test_invalid_job_stops_before_slurm(source, monkeypatch, job):
+    if job is None:
+        monkeypatch.delenv('SLURM_JOB_ID')
+    else:
+        monkeypatch.setenv('SLURM_JOB_ID', job)
+
+    def refuse(*args, **kwargs):
+        pytest.fail('Must not query Slurm without one job ID')
+
+    monkeypatch.setattr(app.early, 'session', refuse)
+    monkeypatch.setattr(app.subprocess, 'check_output', refuse)
+    with pytest.raises(ValueError, match='one job ID'):
+        app.allocation(source)
+
+
 SMALL = ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
          'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
 
