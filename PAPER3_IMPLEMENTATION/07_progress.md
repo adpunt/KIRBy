@@ -1,5 +1,16 @@
 # 07. Progress
 
+## 31 December 2026 · ARC folds, first experiments and CPU checks
+
+A1, A2 and G in progress. [ARC at 00:52 UTC](../PAPERS_TONIGHT.md#arc-progress) recorded 75 complete Pruned searches out of 505 planned. All 71 previously checked originals passed. Two other originals on Caco-2 and both DDG additions on fold 0 still need score checks. Ten jobs were active. All 336 ready calculations matched waiting jobs by memory and time limit. Of 378 waiting jobs, 42 had no separate calculation yet.
+
+- [Grouped prediction](../PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) on ARC job 14441923 confirmed the split error in all nine Ginkgo searches with added features. Four can retry automatically after resuming. Five need another attempt approved. All four tasks stay paused. ARC still used `1e8bd145`. The 16 original failures remain separate.
+- [Chromosome groups](../PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) in the six existing vector tasks. In 2 of 150 inner training sets, similarity used samples from just one chromosome. H3K27me3 failed on fold 1. The risk on promoter TATA fold 2 remains unconfirmed on ARC. The [reader](../tests/slurm_scripts/papers_december.py) compares five checksums per task. The choice of another part of the training split remains open. No changes to scores or splits.
+- [C01 on CDR L3](../PAPERS_ARC_NEXT.md#check-c01-on-cdr-l3) can run privately with four CPUs and 16 GiB. ARC verification remains pending. The other experiments keep their existing resource checks. Paper 3 remains closed for the coefficient review.
+- [Crop](../PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) used the private CPU worker on job 14441923. The raw QUANT example with 200 trees classified 1,046 of 1,439 validation samples correctly in 25.84 seconds. Only one of 660 checked requests ran. No new initial fits opened. The Mac preview checked the 10,800-second time limit and the separate time needed for setup and readback.
+
+[Local checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac27/verification.log) include `gx332a–d`, `pr331b`, `gx333b`, `nc31a,b` and `gx334a,b`. No job, attempt or shared setting changed.
+
 ## 30 December 2026 · Grouped prediction during augmentation
 
 A1 and G in progress. At 08:34 UTC, two capped searches stopped on 92 training samples in two groups. [Diagnosis and checks](../PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) cover Ginkgo HIC and AC-SINS, including four small local searches that resumed from saved scores. Worker `f7c4936a` uses one fold per available group up to the existing limit. [ARC verification](../PAPERS_ARC_NEXT.md#check-the-augmentation-split) is pending. Reader `42e3db32` can check the inputs while older workers are busy. The 16 original failures remain separate. Paper 3 stays closed for the coefficient review.
