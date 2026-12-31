@@ -186,7 +186,11 @@ def test_separate_c01_evidence_is_required_and_rechecked(checked, monkeypatch, c
 
 def test_private_c01_run_stops_on_unverified_fold_and_respects_busy_session(checked, monkeypatch):
     live = checked.live
-    monkeypatch.setattr(interactive, 'allocation', lambda root: None)
+    def allocation(root, *, c01_task):
+        assert root == live.root and c01_task == 'cdr_flexibility_l3'
+        return 16
+
+    monkeypatch.setattr(interactive, 'allocation', allocation)
     prepare_l3(live, n=4)
     with pytest.raises(ValueError, match='fold 4'):
         first.check_single_views(live.root)
@@ -219,9 +223,20 @@ def test_private_c01_resume_uses_the_same_views_and_never_repeats_a_success(chec
     prepare_l3(live)
     original = live.path.read_bytes(), checked.settings.read_bytes()
     see = first.checks.see_every_kind
-    monkeypatch.setattr(interactive, 'allocation', lambda root: None)
+    monkeypatch.setattr(first.checks, 'session', lambda root: None)
     monkeypatch.setattr(first.checks, 'remaining_wall_s', lambda: 900)
-    monkeypatch.setenv('SLURM_JOB_ID', 'test')
+    monkeypatch.setenv('SLURM_JOB_ID', '12345')
+    monkeypatch.setenv('SLURM_CPUS_PER_TASK', '4')
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'arc')
+    monkeypatch.delenv('SLURM_MEM_PER_NODE', raising=False)
+    monkeypatch.delenv('SLURM_MEM_PER_CPU', raising=False)
+
+    def allocation(args, **kwargs):
+        assert args == ['scontrol', 'show', 'job', '12345', '-o']
+        return ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
+                'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
+
+    monkeypatch.setattr(interactive.subprocess, 'check_output', allocation)
     calls = []
 
     def private_worker(root, script, job, seconds, log, **options):

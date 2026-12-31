@@ -56,6 +56,32 @@ SMALL = ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
          'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
 
 
+def test_small_c01_allocation_is_only_for_the_l3_example(source, monkeypatch):
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL)
+    task = 'cdr_flexibility_l3'
+    assert app.allocation(source, c01_task=task) == 16
+    for options in ({'c01_task': 'herg_ki'}, {'c01_task': task, 'group_check': True}):
+        with pytest.raises(ValueError, match='CDR L3'):
+            app.allocation(source, **options)
+    with pytest.raises(ValueError, match='need 8 CPUs and 64G'):
+        app.allocation(source)
+    monkeypatch.setenv('SLURM_CPUS_PER_TASK', '2')
+    with pytest.raises(ValueError, match='need 4 CPUs and 16G'):
+        app.allocation(source, c01_task=task)
+
+
+@pytest.mark.parametrize('change', [
+    ('mem=16G', 'mem=16000M'), ('NumCPUs=4', 'NumCPUs=3'),
+    ('cpu=4', 'cpu=3'), ('CPUs/Task=4', 'CPUs/Task=2'),
+    ('mem=16G', 'mem=16G,gres/gpu=1'), ('NumNodes=1', 'NumNodes=2'),
+    ('12345', '12346'), ('RUNNING', 'PENDING'), ('interactive', 'medium')])
+def test_c01_small_session_requires_confirmed_resources(source, monkeypatch, change):
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL.replace(*change))
+    with pytest.raises(ValueError, match='allocation'):
+        app.allocation(source, c01_task='cdr_flexibility_l3')
+    assert not list(source.parent.glob('check_early_*'))
+
+
 def test_memory_from_the_current_job_only(source, monkeypatch):
     calls = []
 

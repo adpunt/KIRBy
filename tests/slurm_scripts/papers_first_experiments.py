@@ -124,8 +124,8 @@ def check_single_views(root, resume=None):
     from experiments.papers import main_augmentation, smoke_retry
     from slurm_scripts import papers_interactive as interactive
 
-    interactive.allocation(root)
     task = early_experiments.SINGLE_VIEW_EXAMPLE
+    interactive.allocation(root, c01_task=task)
     source = ledger.PapersLedger(root)
     source.load()
     proposal(source, ['c01'], without_dnn=True)

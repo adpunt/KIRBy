@@ -26,7 +26,7 @@ DISTANCES = {key: (name, step, key) for name, step, key in early.CASES if key in
 VIEWS = next(job for job in early.CASES if job[-1] == 'reps')
 
 
-def allocation(source, *, group_check=False):
+def allocation(source, *, group_check=False, c01_task=None):
     """Check the actual allocation even if a previous shell exported Slurm variables."""
     early.session(source)
     job = os.environ['SLURM_JOB_ID']
@@ -42,9 +42,15 @@ def allocation(source, *, group_check=False):
             or fields.get('Partition') != 'interactive'
             or fields.get('NumNodes', '1') != '1' or 'gpu' in allocated):
         raise ValueError(f'Cannot verify a running interactive ARC CPU allocation for job {job}')
-    # The group check reads one task at a time and fits on one fixed view.
-    # The full experiments need their usual allocation.
-    need_cpu, need_gb = (1, 16) if group_check else (8, 64)
+    if c01_task is not None:
+        # Only the private CDR L3 check fits these two models one view at a time.
+        if group_check or c01_task != 'cdr_flexibility_l3' or c01_task != early.SINGLE_VIEW_EXAMPLE:
+            raise ValueError('The smaller C01 allocation is only for the CDR L3 example')
+        need_cpu, need_gb = 4, 16
+    elif group_check:
+        need_cpu, need_gb = 1, 16
+    else:
+        need_cpu, need_gb = 8, 64
     tres = dict(item.split('=', 1) for item in allocated.split(',') if '=' in item)
     cpus = int(fields.get('NumCPUs', '0'))
     limits = [int(n) for n in (fields.get('CPUs/Task', ''), os.environ.get('SLURM_CPUS_PER_TASK', ''))
