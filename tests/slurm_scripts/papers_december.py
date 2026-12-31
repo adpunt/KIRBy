@@ -25,6 +25,7 @@ BEFORE_GROUPS = '736ad34ed6dfee354c1a64ed0609b63c8cfd4488'
 BEFORE_SERIAL_CHECK = 'f7c4936af48dba04d57957b40d79a90c07357daa'
 BEFORE_MEMORY_CHECK = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
 WORKER = 'c9547b2583a91ce9dcc743997d6ec72b9fd46394'
+C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -248,16 +249,16 @@ def details(*, warnings_only=False):
     print(command('details'))
 
 
-def private_copy():
+def private_copy(version=WORKER):
     """Use the installer’s checked copy without updating the production checkout."""
-    git('merge-base', '--is-ancestor', WORKER, 'FETCH_HEAD')
-    source = git('show', WORKER + ':tests/slurm_scripts/papers_install.py')
+    git('merge-base', '--is-ancestor', version, 'FETCH_HEAD')
+    source = git('show', version + ':tests/slurm_scripts/papers_install.py')
     output = subprocess.check_output(
-        [sys.executable, '-I', '-B', '-', '--prepare-check', WORKER, str(RUN)],
+        [sys.executable, '-I', '-B', '-', '--prepare-check', version, str(RUN)],
         cwd=REPO, input=source + '\n', text=True)
     folder = Path(output.strip())
     if (folder.parent != RUN.parent or folder.resolve() != folder or not folder.is_dir()
-            or not re.fullmatch('preview_' + WORKER + '(?:_[a-f0-9]{20})?', folder.name)):
+            or not re.fullmatch('preview_' + version + '(?:_[a-f0-9]{20})?', folder.name)):
         raise ValueError('Check the location of the private checkout.')
     return folder
 
@@ -368,7 +369,7 @@ def c01(*, apply=False):
 
 def check_c01(head, token):
     interactive()
-    folder = REPO if head == WORKER else private_copy()
+    folder = private_copy(C01_CHECK)
     args = [*PY, str(SCRIPTS / 'papers_first_experiments.py'), '--run', str(RUN),
             '--only', 'c01', '--without-dnn', '--check-c01']
     if token:
@@ -441,7 +442,7 @@ def main(argv=None):
                 print('Check capped and uncapped failures in a free ARC interactive allocation')
                 print(command('groups'))
         if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
-            print('In a free 8 CPU, 64G ARC interactive session, check C01 on CDR L3')
+            print('Check C01 on CDR L3 in a free ARC interactive session with at least 4 CPUs and 16G')
             print(command('c01-check'))
         if head != WORKER:
             if idle(message):

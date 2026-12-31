@@ -279,11 +279,11 @@ def test_details_call_uses_the_installed_command_without_track(shell, args):
 def test_first_check_can_run_in_a_private_copy_while_workers_are_active(shell, monkeypatch, capsys):
     session(monkeypatch)
     paths = []
-    folder = arc.RUN.parent / ('preview_' + arc.WORKER + '_' + 'b' * 20)
+    folder = arc.RUN.parent / ('preview_' + arc.C01_CHECK + '_' + 'b' * 20)
     folder.mkdir()
 
     def copy(args, *, cwd, input, text):
-        assert args[-3:] == ['--prepare-check', arc.WORKER, str(arc.RUN)]
+        assert args[-3:] == ['--prepare-check', arc.C01_CHECK, str(arc.RUN)]
         assert cwd == arc.REPO and input == arc.OLD + '\n' and text
         return str(folder) + '\n'
 
@@ -298,9 +298,12 @@ def test_first_check_can_run_in_a_private_copy_while_workers_are_active(shell, m
     out = capsys.readouterr().out
     assert 'production worker is unchanged' in out and arc.command('c01') + '\n' not in out
     assert len(paths) == 1 and '--apply' not in paths[0]
-    monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: str(arc.REPO))
-    with pytest.raises(ValueError, match='location'):
-        arc.main(['c01-check'])
+    other = arc.RUN.parent / ('preview_' + arc.WORKER)
+    other.mkdir()
+    for wrong in (arc.REPO, other):
+        monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: str(wrong))
+        with pytest.raises(ValueError, match='location'):
+            arc.main(['c01-check'])
     assert len(paths) == 1
 
 
@@ -318,7 +321,10 @@ def test_previous_revision_cannot_enable_c01_while_jobs_are_active(shell, monkey
 def test_independent_c01_opens_only_after_its_own_review(shell, monkeypatch, capsys):
     session(monkeypatch)
     monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    copies = []
+    monkeypatch.setattr(arc, 'private_copy', lambda version: copies.append(version) or arc.RUN.parent / 'copy')
     arc.main(['c01-check'])
+    assert copies == [arc.C01_CHECK]
     assert shell[0][-4:] == ['--only', 'c01', '--without-dnn', '--check-c01']
     assert shell[1][-3:] == ['--only', 'c01', '--without-dnn']
     assert arc.command('c01') + '\n' in capsys.readouterr().out
@@ -330,6 +336,7 @@ def test_independent_c01_opens_only_after_its_own_review(shell, monkeypatch, cap
 
 def test_checked_timeout_prints_only_the_matching_c01_resume(shell, monkeypatch, capsys):
     session(monkeypatch)
+    monkeypatch.setattr(arc, 'private_copy', lambda version: arc.RUN.parent / 'copy')
     monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
     token = 'a' * 64
 
