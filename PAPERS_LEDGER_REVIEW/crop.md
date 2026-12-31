@@ -84,12 +84,20 @@ A separate ledger with Crop alone failed the audit because the 39 original tasks
 **ARC check pending.** In a fresh four-hour ARC session with four CPUs and 16 GiB, paste this once.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 64a8075206e6:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 7838b9f4805f:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-check
 ```
 
 The command reads the December sweep counts and the saved fit from job `14441923`. In a separate copy at `86bad4130e2e`, it checks all 660 proposed CPU requests and opens only the first fit in a private ledger. The first request has the agreed 10,800-second fit limit. The check can stop after 240 seconds and requires more than 3 hours 5 minutes available at the start. It compares the inputs, predictions and probabilities with the earlier ARC result. A repeat uses the recorded attempt even if reporting stopped.
 
 Only a verified request can be considered for the live ledger. Keep the remaining 659 requests and 330 pending additions separate. Leave selection and hybrid searches closed.
+
+### Adding the first checked Crop request
+
+**31 December · ARC verification pending.** The [December command](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) checks the private result and the current workers. An earlier worker must finish before the checkout changes. After installation the preview lists the settings. Only its matching command adds the proposed fit. No comparison, other fit or hybrid search opens.
+
+The [proposal](crop_arc/enrol.py) uses the original sequence, QUANT with 200 trees, interval depth 6, quantile divisor 8 and `max_features=0.2`. The first fit measures accuracy on validation fold 0 of 5. All seeds are 42. Identical sequences stay together within `Crop_TRAIN.txt`. Scaling uses the training mean and standard deviation. The interactive worker needs more than 3 hours 5 minutes remaining. Otherwise a waiting CPU worker can take the request. Repeating the same command preserves the saved attempt.
+
+**Mac checks only.** A [private ledger with all 39 tasks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx343h.log) added just the first fit, ran it once, and verified 1,046 correct out of 1,439 in 10.15 seconds. The second invocation read the saved result without another fit. [Tests of the December commands](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx344a.log) used simulated scheduler responses. Two simultaneous requests added one fit. An interrupted change kept the fit closed until the command could finish. The production inventory, queue, attempts and switches remain unverified for this change.
 
 ### Checks before the first Crop fits
 
