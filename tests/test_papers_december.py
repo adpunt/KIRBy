@@ -479,6 +479,48 @@ def test_crop_status_cannot_change_production_or_start_a_fit(shell, monkeypatch,
     assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
 
 
+@pytest.mark.parametrize('changed', [False, True])
+def test_beans_checks_the_private_code_only(shell, monkeypatch, changed):
+    with pytest.raises(ValueError, match='cpus-per-task=4 --mem=16G'):
+        arc.main(['beans-check'])
+    session(monkeypatch)
+    with pytest.raises(SystemExit):
+        arc.main(['beans-check', '0' * 20])
+    with pytest.raises(ValueError, match='worker revision'):
+        arc.install(arc.OLD, target=arc.BEANS_CHECK)
+    folder = arc.RUN.parent / ('preview_' + arc.BEANS_CHECK)
+    path = folder / 'PAPERS_LEDGER_REVIEW/beans_arc.py'
+    path.parent.mkdir(parents=True)
+    path.write_text('changed' if changed else 'checked')
+    calls = []
+    original = arc.git
+
+    def git(*args):
+        if args[0] == 'hash-object':
+            assert args[1:] == ('--no-filters', str(path))
+            return path.read_text()
+        if args[0] == 'rev-parse' and args[1] != 'HEAD':
+            assert args[1] == arc.BEANS_CHECK + ':PAPERS_LEDGER_REVIEW/beans_arc.py'
+            return 'checked'
+        return original(*args)
+
+    monkeypatch.setattr(arc, 'git', git)
+    monkeypatch.setattr(arc, 'private_copy', lambda version: folder if version == arc.BEANS_CHECK else pytest.fail())
+    monkeypatch.setattr(arc, 'run', lambda args, **options: calls.append((args, options)))
+    if changed:
+        with pytest.raises(ValueError, match='private BEANS file'):
+            arc.main(['beans-check'])
+        assert not calls
+    else:
+        arc.main(['beans-check'])
+        (args, options), = calls
+        assert options == dict(folder=folder, read_error=True)
+        assert args[0] == 'env' and args[1].startswith('PYTHONPATH=' + str(folder / 'tests'))
+        assert args[1].endswith('/data/stat-cadd/scat9264/grid_pkgs')
+        assert args[2:] == [*arc.PY, 'PAPERS_LEDGER_REVIEW/beans_arc.py', arc.BEANS_CHECK]
+    assert (arc.RUN / 'ledger.json').read_text() == '{}' and not shell
+
+
 @pytest.fixture
 def crop_counts(shell):
     step = 'model_sweep'

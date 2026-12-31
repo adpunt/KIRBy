@@ -29,6 +29,7 @@ C01_CHECK = '666c8dd84d10052a03f131e46c04e0abcce600a7'
 CROP_CHECK = '86bad4130e2e4ee9937630d6a002ff457b9d6699'
 CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
 CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
+BEANS_CHECK = '4fbaa0cc11f26daad8a3b807b6e718618bbb3538'
 CROP_FIT = 'fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7'
 CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
@@ -508,6 +509,21 @@ def crop_advice(head, cfg):
     return False
 
 
+def check_beans():
+    """Check seven diagnostic fits. A live worker cannot claim the isolated keys."""
+    interactive(CROP_SESSION)
+    folder = private_copy(BEANS_CHECK)
+    checker = Path('PAPERS_LEDGER_REVIEW/beans_arc.py')
+    path = folder / checker
+    if (path.resolve() != path or not path.is_file()
+            or git('hash-object', '--no-filters', str(path)) != git('rev-parse', f'{BEANS_CHECK}:{checker}')):
+        raise ValueError('Check the private BEANS file. No fit started.')
+    library = [folder / name for name in ('tests', 'src', 'src/noise_inject')]
+    library.append(Path('/data/stat-cadd/scat9264/grid_pkgs'))
+    run(['env', 'PYTHONPATH=' + os.pathsep.join(map(str, library)), *PY, str(checker), BEANS_CHECK],
+        folder=folder, read_error=True)
+
+
 def crop_status():
     """Read saved fits and test the imports in a separate checkout. Never install this revision."""
     interactive(CROP_SESSION)
@@ -602,7 +618,7 @@ def main(argv=None):
     p.add_argument('action', nargs='?', default='status',
                    choices=['status', 'details', 'searches', 'queue', 'install', 'review',
                             'retries', 'c04', 'c01-check', 'c01', 'groups',
-                            'crop-status', 'crop-check', 'crop', 'crop-install'])
+                            'crop-status', 'crop-check', 'crop', 'crop-install', 'beans-check'])
     p.add_argument('id', nargs='?')
     p.add_argument('--details', action='store_true', help='read individual job progress only')
     a = p.parse_args(argv)
@@ -632,6 +648,8 @@ def main(argv=None):
         details()
     elif a.action == 'c01-check':
         check_c01(head, a.id)
+    elif a.action == 'beans-check':
+        check_beans()
     elif a.action == 'crop-status':
         crop_status()
     elif a.action == 'crop-check':
