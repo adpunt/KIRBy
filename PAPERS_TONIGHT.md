@@ -31,8 +31,10 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show c71662312560:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 07c1e907ab0c:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
+
+**[Check C01 on CDR L3](PAPERS_ARC_NEXT.md#check-c01-on-cdr-l3)** in one free ARC interactive session with 4 CPUs and 16 GiB. The Mac reader prints the command with `--next c01-check`. This checks all five folds independently of the active workers.
 
 **[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. Use a free session for the private C01 check.
 
