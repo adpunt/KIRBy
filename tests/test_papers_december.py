@@ -468,10 +468,12 @@ def test_install_uses_only_the_pinned_revision_after_an_idle_check(shell, monkey
         assert args == ('show', arc.WORKER + ':tests/slurm_scripts/papers_install.sh')
         return '# reviewed installer'
 
-    def install(args, *, cwd, input, text, check):
+    def install(args, *, cwd, input, text, check, stdout, stderr):
         nonlocal version
         assert args == ['bash', '-s', '--', '--install', arc.WORKER, str(arc.RUN)]
         assert input == '# reviewed installer\n' and cwd == arc.REPO and text and check
+        assert stderr == subprocess.STDOUT
+        stdout.write('JobId=14441923\n' * 500)
         version = arc.WORKER
 
     monkeypatch.setattr(arc, 'git', fake_git)
@@ -479,7 +481,10 @@ def test_install_uses_only_the_pinned_revision_after_an_idle_check(shell, monkey
     monkeypatch.setattr(subprocess, 'run', install)
     arc.main(['install'])
     assert version == arc.WORKER
-    assert arc.command('review') in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert arc.command('review') in text and 'JobId=' not in text
+    report, = arc.RUN.parent.glob('install_*.log')
+    assert str(report) in text and report.read_text().count('JobId=') == 500
 
 
 def test_wrong_revision_and_malformed_preview_do_not_write(shell, monkeypatch):
@@ -1411,6 +1416,22 @@ def test_crop_checks_again_before_installation_and_requires_id_to_start(crop_rel
     arc.main(['install'])
     assert state.calls == ['preview', 'add']
     assert state.head == arc.CROP_CHECK
+
+
+def test_installation_race_stops_before_crop_preview_and_saves_claims(crop_release, monkeypatch, capsys):
+    def refuse(args, *, stdout, stderr, **kw):
+        assert '--install' in args and stderr == subprocess.STDOUT
+        stdout.write('Job status unconfirmed | arc:14441923\n' * 500)
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(subprocess, 'run', refuse)
+    with pytest.raises(ValueError, match='Worker update stopped'):
+        arc.main(['crop-install'])
+    assert crop_release.calls == ['check', 'status', 'status']
+    out, err = capsys.readouterr()
+    assert '14441923' not in out + err and 'Worker verified' not in out
+    report, = arc.RUN.parent.glob('install_*.log')
+    assert str(report) in out and report.read_text().count('14441923') == 500
 
 
 def test_no_crop_id_after_a_changed_file_or_unclear_preview(crop_release, capsys):

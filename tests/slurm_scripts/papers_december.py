@@ -447,10 +447,20 @@ def install(head, *, target=WORKER):
     # saved original folds and current claims before a fast-forward.
     git('merge-base', '--is-ancestor', target, 'FETCH_HEAD')
     source = git('show', target + ':tests/slurm_scripts/papers_install.sh')
-    subprocess.run(['bash', '-s', '--', '--install', target, str(RUN)],
-                   cwd=REPO, input=source + '\n', text=True, check=True)
+    # The installer checks every running claim and can print a long failure report.
+    with tempfile.NamedTemporaryFile(mode='w', prefix='install_', suffix='.log',
+                                     dir=RUN.parent, delete=False) as report:
+        print(f'Worker verification log | {report.name}', flush=True)
+        try:
+            subprocess.run(['bash', '-s', '--', '--install', target, str(RUN)],
+                           cwd=REPO, input=source + '\n', text=True, check=True,
+                           stdout=report, stderr=subprocess.STDOUT)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f'Worker update stopped with exit code {exc.returncode}. '
+                             f'Check {report.name} before continuing.') from None
     if revision() != target:
         raise ValueError('Check the installed revision before opening experiments.')
+    print(f'Worker verified | {target[:12]}')
     if target == CROP_CHECK:
         return
     print('Check capped and uncapped failures with')
