@@ -209,6 +209,68 @@ def session(monkeypatch):
         monkeypatch.setenv('SLURM_' + name, value)
 
 
+def test_compact_counts_require_all_methods_on_the_same_fold(december, monkeypatch, capsys):
+    from _papers_search_fixture import plan_all_methods
+
+    monkeypatch.setattr(arc, 'RUN', december.root)
+    cfg = plan_all_methods(december)
+    snapshot = json.loads(december.path.read_text())
+    records = snapshot['rows']
+    # A completed original alone suffices for EGFR. DDG also needs both additions.
+    def search(name):
+        return december.stage_of(records[name], 'search_pruned')['units']
+    for item in search('abagym_EGFR').values():
+        item['status'] = 'ok'
+    ddg = search('ddg_combined')
+    for k in ('search_f0', 'search_f1', 'search_f0__capped', 'search_f1__uncapped'):
+        ddg[k]['status'] = 'ok'
+    ddg['search_f0__uncapped']['status'] = 'running'
+    ddg['search_f1__capped']['status'] = 'failed'
+    ddg['search_f2']['status'] = 'skipped'
+    for step in ('reps', 'pretraining_searches', 'paper2', 'paper3', 'paper3_noise_rest'):
+        entries = december.stage_of(records['herg_ki'], step)['units']
+        next(iter(entries.values()))['status'] = 'ok'
+    lines = arc._recorded(cfg, snapshot)
+    assert 'builds 1 of 39 | pretraining searches 1 of 55 | Paper 2 1 of 877' in lines[0]
+    assert 'Paper 3 including later noise 2 of 1,840' in lines[0]
+    assert 'original 7 of 195 | capped 1 of 155 | uncapped 1 of 155' in lines[1]
+    assert '5 of 195 folds | 1 of 39 tasks | scores unchecked' in lines[2]
+
+    ddg['search_f0__uncapped']['status'] = 'ok'
+    december.path.write_text(json.dumps(snapshot))
+    before = {p: p.read_bytes() for p in (december.path, december.root / 'RUN_SETTINGS.json')}
+    capsys.readouterr()
+    arc.recorded_progress(cfg)
+    output = capsys.readouterr().out
+    assert '6 of 195 folds | 1 of 39 tasks' in output and 'uncapped 2 of 155' in output
+    assert all(p.read_bytes() == data for p, data in before.items())
+
+    # A damaged or swapped request list must not make a missing method look complete.
+    saved = ddg.pop('search_f1__capped')
+    with pytest.raises(ValueError):
+        arc._recorded(cfg, snapshot)
+    ddg['search_f1__capped'] = saved
+    egfr = search('abagym_EGFR')
+    for k in list(ddg):
+        if '__' in k:
+            egfr[k] = ddg.pop(k)
+    with pytest.raises(ValueError):
+        arc._recorded(cfg, snapshot)
+
+
+def test_earlier_plan_and_changed_settings_in_compact_counts(december, monkeypatch, capsys):
+    monkeypatch.setattr(arc, 'RUN', december.root)
+    cfg = december.settings()
+    capsys.readouterr()
+    arc.recorded_progress(cfg)
+    output = capsys.readouterr().out
+    assert 'original 0 of 195' in output and 'capped' not in output
+    cfg['seed'] = 43
+    arc.recorded_progress(cfg)
+    output = capsys.readouterr().out
+    assert 'counts unavailable' in output and 'recorded complete' not in output
+
+
 def test_active_status_and_apply_are_separate(shell, capsys):
     arc.main([])
     output = capsys.readouterr().out

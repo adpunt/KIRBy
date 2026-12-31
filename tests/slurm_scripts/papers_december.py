@@ -164,7 +164,7 @@ def searches(token=None):
 
 
 # Checksums from the six archived sequence datasets using the December worker.
-# Compare sample membership only. No inference about the success of a fit.
+# Compare saved inputs and splits only. No inference about the success of a fit.
 CHROMOSOMES = {
     ('nt_H3K27me3', 1): dict(
         labels='5fee6a3490049c5986c99bfd7288d361cd3c9738473e7de370e9e9a0b8af2315',
@@ -268,6 +268,90 @@ def chromosome_inputs(cfg):
         except (OSError, ValueError, RecursionError):
             result = 'cannot verify saved input record'
         print(f'{task} | original fold {fold} | {result}')
+
+
+# Alphabetically sorted names, presence of pretraining comparisons and availability of donors in
+# PAPERS_LEDGER_REVIEW/tasks.tsv. No import of any dataset on the login node.
+TASKS_SHA256 = 'f6cd4ca694ffa95526adec74b8e17214824637fd4cbd3e3ffa48dc58bf28d025'
+
+
+def _recorded(cfg, saved):
+    """Count an outer fold only when each method for that fold is recorded complete."""
+    added = cfg['searches']['pruned'].get('augmentation', [])
+    if (saved['kind'] != 'papers' or saved['root'] != str(RUN) or cfg['n_outer_folds'] != 5
+            or not isinstance(added, list) or sorted(added) not in ([], ['capped', 'uncapped'])):
+        raise ValueError
+    tasks = []
+    methods = {'original': [0, 0]}
+    totals = {}
+    complete = folds = 0
+    names = {f'search_f{f}' for f in range(5)}
+    for task, record in saved['rows'].items():
+        steps = {s['name']: s['units'] for s in record['stages']}
+        if len(steps) != len(record['stages']):
+            raise ValueError
+        for label, entries in steps.items():
+            if not isinstance(entries, dict):
+                raise ValueError
+            total = totals.setdefault(label, [0, 0])
+            total[1] += len(entries)
+            total[0] += sum(item['status'] == 'ok' for item in entries.values())
+        if record['kind'] != 'dataset':
+            if steps.keys() & {'reps', 'search_pruned', 'pretraining_searches'}:
+                raise ValueError
+            continue
+        search = steps['search_pruned']
+        pretrain = 'pretraining_searches' in steps
+        if (record['dataset'] != task or set(steps['reps']) != {'reps'}
+                or pretrain and set(steps['pretraining_searches']) != names):
+            raise ValueError
+        extra = set(search) != names
+        tasks.append((task, pretrain, extra))
+        conditions = {'original': ''}
+        if extra:
+            conditions.update((m, '__' + m) for m in sorted(added))
+        if set(search) != {k + s for k in names for s in conditions.values()}:
+            raise ValueError
+        done = names.copy()
+        for method, suffix in conditions.items():
+            finished = {k for k in names if search[k + suffix]['status'] == 'ok'}
+            counts = methods.setdefault(method, [0, 0])
+            counts[0] += len(finished)
+            counts[1] += len(names)
+            done &= finished
+        folds += len(done)
+        complete += done == names
+    if len(tasks) != 39 or totals['pretraining_searches'][1] != 55:
+        raise ValueError
+    if added:
+        identity = json.dumps(sorted(tasks), separators=(',', ':')).encode()
+        if hashlib.sha256(identity).hexdigest() != TASKS_SHA256:
+            raise ValueError
+
+    def count(*labels):
+        ok, planned = (sum(totals[k][i] for k in labels) for i in (0, 1))
+        return f'{ok:,} of {planned:,}'
+
+    return (
+        'Recorded complete | builds ' + count('reps') + ' | pretraining searches ' + count('pretraining_searches')
+        + ' | Paper 2 ' + count('paper2') + ' | Paper 3 including later noise ' + count('paper3', 'paper3_noise_rest'),
+        'Pruned recorded complete | ' + ' | '.join(f'{m} {a} of {b}' for m, (a, b) in methods.items()),
+        f'All required Pruned methods recorded complete | {folds} of 195 folds | {complete} of 39 tasks'
+        ' | scores unchecked',
+    )
+
+
+def recorded_progress(cfg):
+    """Report one ledger snapshot separately from Slurm and saved score verification."""
+    try:
+        saved = json.loads((RUN / 'ledger.json').read_text(), object_pairs_hook=_unique_fields)
+        lines = _recorded(cfg, saved)
+        if cfg != json.loads((RUN / 'RUN_SETTINGS.json').read_text(), object_pairs_hook=_unique_fields):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        print('Pruned counts unavailable | check the saved plan and settings')
+        return
+    print(*lines, sep='\n')
 
 
 def interactive(session=SESSION):
@@ -714,6 +798,7 @@ def main(argv=None):
             except subprocess.CalledProcessError:
                 print('The detailed check stopped. To repeat it use', command('details'))
         cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
+        recorded_progress(cfg)
         chromosome_inputs(cfg)
         print('To repeat this check at any time')
         print(command())
