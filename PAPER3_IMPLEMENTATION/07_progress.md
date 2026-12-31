@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · BEANS CPU checks
+
+A2 and G in progress. [Registration](../PAPERS_LEDGER_REVIEW/beans.md) now covers both BEANS tasks. The seven diagnostic fits passed with simulated job and memory on the Mac. A repeat read the saved fits without altering any of the 102 files. The [141 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx349f.log) covered interactive work, private ledgers, BEANS and installation. [100 checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx349g.log) covered the December commands and diagnostic requests. The [ARC command](../PAPERS_LEDGER_REVIEW/beans.md#arc-interactive-check) uses the archived calls in an isolated checkout. The live installation choices are unchanged. Both tasks await ARC verification. No server commands or live changes.
+
 ## 31 December 2026 · Crop packages and completed fits
 
 A2 and G in progress. The [optional ARC check](../PAPERS_LEDGER_REVIEW/crop.md#optional-crop-status-on-arc) separates live fits from proposed fits. All six imports passed on the Mac. In a separate Mac ledger with the required packages, 540 of the 660 proposals could run without external encoder files and all 660 with those files. The [143 tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347h.log) passed. The status check uses an isolated copy of `4d274f9d`. The proposed first worker remains `86bad413`. ARC confirmation is pending. No live changes or submissions.
