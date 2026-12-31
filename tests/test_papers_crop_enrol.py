@@ -23,7 +23,7 @@ def proposal():
 @pytest.fixture
 def current(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', tmp_path / 'unused')
-    root = tmp_path / 'run'
+    root = tmp_path / 'papers' / 'run'
     cfg = ledger.default_settings(root / 'cache', None)
     cfg['open']['search_pruned'] = True
     cfg['experiments_search'] = 'pruned'
@@ -168,44 +168,70 @@ def test_paused_crop_fit_cannot_be_reopened_by_a_pasted_id(current, proposal):
     assert current.settings()['open'][sweep.STEP] is False
 
 
-def test_start_after_publication_only_once_even_with_two_sessions(current, proposal, capsys):
-    calls = []
-
-    def claimed():
-        observed = ledger.PapersLedger(current.root)
-        # A worker must be able to claim without the publisher holding the lock.
-        with observed.locked(write=False):
-            assert observed.settings()['open'][sweep.STEP] is True
-            assert observed.row(enrol.NAME)['dataset'] == check.TASK
-            calls.append(enrol.NAME)
-
-    token = enrol.change(current.root, proposal, start=claimed)
-    assert not calls
-    with ThreadPoolExecutor(max_workers=2) as sessions:
-        futures = [sessions.submit(enrol.change, current.root, proposal, token, start=claimed) for _ in range(2)]
-        for future in futures:
-            future.result()
-    assert calls == [enrol.NAME]
-    enrol._report(current.root)
-    assert 'recorded pending | attempts 0' in capsys.readouterr().out
+def test_earlier_preview_that_would_launch_a_worker_is_refused(current, proposal):
+    current.load()
+    proposed, entry, token = enrol._proposal(current, proposal)
+    earlier = [enrol.REVISION, str(current.root), current.state['created'], proposal[2], proposal[3],
+               proposed, {enrol.NAME: entry}]
+    stale = enrol._digest(sweep._json(earlier).encode())[:20]
+    assert stale != token
+    before = _files(current)
+    with pytest.raises(ValueError, match='fresh preview'):
+        enrol.change(current.root, proposal, stale)
+    assert _files(current) == before
 
 
-@pytest.mark.parametrize('left', [None, 11099, 11100, 14400])
-def test_worker_only_gets_checked_key_and_full_fit_allowance(current, left, monkeypatch):
+def test_publication_leaves_work_for_ordinary_workers(current, proposal, monkeypatch, capsys):
     from experiments.papers import worker
 
-    calls = []
-    monkeypatch.setattr(enrol.papers_interactive.early, 'remaining_wall_s', lambda: left)
-    monkeypatch.setattr(worker, 'main', lambda a: calls.append(a))
-    monkeypatch.setenv('KIRBY_JOB_MEMORY_GB', '128')
+    repo = current.root.parent.parent / 'KIRBy'
+    repo.mkdir(exist_ok=True)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(enrol, 'RUN', current.root)
+    monkeypatch.setattr(enrol.papers_install, 'head', lambda path: enrol.REVISION)
+    monkeypatch.setattr(enrol.papers_install, 'protect_worker', lambda path: None)
+    monkeypatch.setattr(enrol.papers_install, 'verify', lambda *a: None)
+    monkeypatch.setattr(enrol.papers_interactive, 'allocation', lambda *a, **k: 16.0)
+    monkeypatch.setattr(enrol.papers_interactive.early, 'remaining_wall_s', lambda: 14400)
+    monkeypatch.setattr(enrol, 'read_check', lambda *a: proposal)
+    monkeypatch.setattr(worker, 'main', lambda *a: pytest.fail('adding work must never start a worker'))
+    monkeypatch.setattr(enrol.os, 'environ', enrol.os.environ.copy())
+    for mod in (ledger, sweep, enrol.ordinary, first, check):
+        monkeypatch.setattr(mod, '__file__', str(repo / Path(mod.__file__).name))
     (current.root / 'logs').mkdir(exist_ok=True)
-    enrol._start(current.root, 16.0)
-    if left == 14400:
-        assert calls == [['--run', str(current.root), '--dataset', enrol.NAME, '--stage', sweep.STEP,
-                          '--unit', enrol.KEY, '--max-units', '1', '--no-sync', '--mem-gb', '16.0']]
-        assert enrol.os.environ['KIRBY_JOB_MEMORY_GB'] == '16.0'
-    else:
-        assert not calls
+    before = _files(current)
+    enrol.main([])
+    assert _files(current) == before
+    token = capsys.readouterr().out.split('Preview only | ')[1].split(' |')[0]
+    enrol.main([token])
+    assert 'recorded pending | attempts 0' in capsys.readouterr().out
+    added = _files(current)
+    enrol.main([token])
+    assert _files(current) == added
+    assert not list((current.root / 'logs').iterdir())
+    assert not any(json.loads(s).get('what') == 'claim' for s in current.events.read_text().splitlines())
+
+
+def test_unrestricted_workers_use_ledger_order_and_can_take_the_fit(current, proposal, monkeypatch):
+    enrol.change(current.root, proposal, enrol.change(current.root, proposal))
+    current.worker_device = 'cpu'
+    current.set_remaining_wall(14400)
+    monkeypatch.setattr(current, '_shorter_arc_limit', lambda job: None)
+    monkeypatch.setattr(ledger.L_mod, 'queued_view_jobs', lambda: {})
+    with current.locked(write=False):
+        other = current.row('logd')
+        crop = current.row(enrol.NAME)
+        # Compare the same two requests in both orders in memory only.
+        current.state['rows'] = {'logd': other, enrol.NAME: crop}
+        other['priority'] = crop['priority'] - 1
+        assert current.claim('local-a', 'test', mem_gb=64) == 'logd'
+        assert crop['claim'] is None
+        current.release('logd', 'local-a')
+        other['priority'] = crop['priority'] + 1
+        assert current.claim('local-b', 'test', mem_gb=64) == enrol.NAME
+        assert current.work_stage(crop, 64)[1] == [enrol.KEY]
+    claims = [e for e in map(json.loads, current.events.read_text().splitlines()) if e['what'] == 'claim']
+    assert [e['targeted'] for e in claims] == [False, False]
 
 
 def test_drive_without_links_never_overwrites_inventory(tmp_path, monkeypatch):

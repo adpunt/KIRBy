@@ -129,7 +129,7 @@ def _proposal(current, proof):
     devices = sweep_resources.worker_requirements(fits, task=TASK, isolated=False, allocated='cpu')
     check.require(devices == {KEY: 'cpu'}, f'Check the CPU worker requirements. {devices.get(KEY)}')
     inventory.verify_task(TASK, json.loads(content)['tasks'][TASK], fits)
-    identity = [REVISION, str(current.root), current.state['created'], digest, job, proposed, planned]
+    identity = [REVISION, 'pending', str(current.root), current.state['created'], digest, job, proposed, planned]
     return proposed, planned[NAME], _digest(sweep._json(identity).encode())[:20]
 
 
@@ -189,16 +189,14 @@ def _add(current, proof, token):
     return True, 'pending'
 
 
-def change(root, proof, apply=None, *, start=None):
+def change(root, proof, apply=None):
     current = ledger.PapersLedger(root)
     _check_paths(current)
     if apply is not None:
         with current.locked(write=False):
             added, state = _add(current, proof, apply)
         if added:
-            print('Added one pending Crop fit. The 39 original tasks and all other switches are unchanged.', flush=True)
-            if start is not None:
-                start()
+            print('Added one pending Crop fit. The ledger allocates work as usual. No jobs started or changed.', flush=True)
         else:
             print(f'Crop already in the ledger | {state} | no changes')
         return None
@@ -213,26 +211,6 @@ def change(root, proof, apply=None, *, start=None):
     print('One CPU fit | 10,800 seconds | no other fit, search or selection opens')
     print(f'Preview only | {token} | no changes or submissions')
     return token
-
-
-def _start(root, memory):
-    """The usual claim and timeout checks decide if this session can take this one request."""
-    from experiments.papers import worker
-
-    left = papers_interactive.early.remaining_wall_s()
-    if left is None or left <= 11100:
-        print('Less than 3 h 5 min confirmed. The checked fit is available to waiting CPU workers.')
-        return
-    os.environ['KIRBY_JOB_MEMORY_GB'] = str(memory)
-    logs = root / 'logs'
-    check.require(logs.resolve() == logs and logs.is_dir(), 'Check the December logs folder')
-    with NamedTemporaryFile('w', dir=logs, prefix='crop_worker_', suffix='.log', delete=False) as log:
-        print(f'Checking one Crop fit | worker log {log.name}', flush=True)
-        with redirect_stdout(log):
-            status = worker.main(['--run', str(root), '--dataset', NAME, '--stage', sweep.STEP, '--unit', KEY,
-                                  '--max-units', '1', '--no-sync', '--mem-gb', str(memory)])
-    if status not in (None, 0):
-        raise ValueError(f'Read the saved Crop attempt before any retry. See {log.name}')
 
 
 def _report(root):
@@ -278,7 +256,7 @@ def main(argv):
             papers_install.verify(repo, RUN, REVISION)
         check.require(all(repo in Path(m.__file__).resolve().parents for m in (ledger, sweep, ordinary, first, check)),
                       'Check the imported Crop files')
-        memory = papers_interactive.allocation(RUN, crop_task=TASK)
+        papers_interactive.allocation(RUN, crop_task=TASK)
         for key in ('KIRBY_VIEW_REQUEST', 'KIRBY_PAPERS_GPU', 'KIRBY_PAPERS_RUN', 'KIRBY_RUN', 'KW_RUNNER_CMD'):
             os.environ.pop(key, None)
         os.environ.update(KIRBY_CROP_TEST_TRAIN_ONLY='1', KIRBY_CROP_REQUIRE_REGISTERED='1',
@@ -293,7 +271,7 @@ def main(argv):
             check.require(proposed is not None, 'Check the existing Crop request before updating the worker')
             print(f'Checked Crop job {proof[3]} and one proposed CPU fit. No changes or submissions.')
             return
-        if change(RUN, proof, argv[0] if argv else None, start=lambda: _start(RUN, memory)) is None:
+        if change(RUN, proof, argv[0] if argv else None) is None:
             _report(RUN)
     finally:
         if lock is not None:
