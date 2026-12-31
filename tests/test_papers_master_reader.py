@@ -116,22 +116,25 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
     report = capsys.readouterr().out
     methods = {}
     for name, updates in additions.items():
-        line, = re.findall(rf'^{name} +((?:\d+ +){{4}}\d+)$', report, re.M)
-        planned, complete, verified, pending, failed = map(int, line.split())
+        line, = re.findall(rf'^{name} +((?:\d+ +){{5}}\d+)$', report, re.M)
+        planned, complete, verified, pending, failed, unnamed = map(int, line.split())
         assert planned >= complete + failed
         assert pending == sum(v is None for v in updates.values())
-        assert complete == verified + pending == (62 if name == 'Original' else 0) + len(updates)
+        assert complete == verified + pending == (62 if name == 'Original' else 0) + len(updates) + unnamed
         assert planned == 5 * sum(name == 'Original' or bool(t['donors']) for t in tasks.values())
-        methods[name] = planned, complete, verified, pending, failed
-    planned, complete, verified, pending, failed = map(sum, zip(*methods.values()))
-    assert planned == 505 and complete == 75 and failed == 26
-    assert master._counts(folds)['verified'] == methods['Original'][2]
+        methods[name] = planned, complete, verified, pending, failed, unnamed
+    planned, complete, verified, pending, failed, unnamed = map(sum, zip(*methods.values()))
+    assert planned == 505 and complete == verified == 77 and failed == 30 and unnamed == 1
+    assert master._counts(folds)['verified'] == methods['Original'][2] - methods['Original'][5] == 74
+    assert folds['caco2'][:3] == ('verified',) * 3
+    assert additions['Capped']['ddg_combined', 0] == {'svm': (500,)}
+    assert additions['Uncapped']['ddg_combined', 0] == {'svm': (500,)}
     assert master.main([]) == 0
     overview = capsys.readouterr().out
     assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
     assert f'{complete} of {planned} Pruned searches recorded complete' in overview
     assert f'{verified} verified, {pending} awaiting score checks' in overview
-    assert '378 waiting jobs cover 336 ready' in overview
+    assert '377 waiting jobs cover 338 ready' in overview
     assert any(line.startswith('python3 -B ') and line.endswith(' --next')
                for line in overview.splitlines())
     assert master.main(['--folds', 'recorded']) == 0
@@ -152,6 +155,9 @@ def test_later_scores_reject_duplicates_impossible_or_stale_results():
     for left, right in [
             (first, first + '\n' + first), (first, ''), ('| 2 | Original |', '| 0 | Original |'),
             ('2026-12-29 21:19:24 |', '2026-01-01 00:00:00 |'),
+            ('| 17 | 1 |', '| 17 | 0 |'), ('| 17 | 1 |', '| 121 | 1 |'),
+            ('| 17 | 1 |', '| 17 | -1 |'), ('not reported | 42355.5', 'not reported | -1'),
+            ('ARC · report received 2026', 'ARC · 2026'),
             ('53753.2 | rmse', '0 | rmse'), ('0.64289304 at 1000', 'NaN at 1000'),
             ('0.64289304 at 1000', '0.64289304 at 5000'),
             ('0.64289304 at 1000, rf 0.65597783 at 250', '0.64289304 at 1000'),
@@ -164,11 +170,11 @@ def test_later_scores_reject_duplicates_impossible_or_stale_results():
 def test_recent_wins_are_separate_from_timed_pairs(capsys):
     assert master.main(['--c33']) == 0
     current = capsys.readouterr().out
-    assert 'chembl_qsar_fxa 2/2' in current
+    assert 'chembl_qsar_fxa 2/2' in current and 'caco2 3/3' in current
     assert 'verified for 10 of 39' in current
     assert master.main(['--topic', 'budgets']) == 0
     text = capsys.readouterr().out
-    assert '18 of 62 verified folds' in text
+    assert '18 of 62 verified folds' in text and '23 of 74 verified folds' in text
     assert master.main(['--budget-times']) == 0
     timing = capsys.readouterr().out
     assert '29 Dec 2026' in timing and 'Awaiting comparable results on 23 tasks' in timing
@@ -176,11 +182,35 @@ def test_recent_wins_are_separate_from_timed_pairs(capsys):
     assert '1,046 correct of 1,439 in 25.84 seconds' in ' '.join(capsys.readouterr().out.split())
 
 
-def test_waiting_jobs_and_ready_work_in_the_same_preview(capsys):
+@pytest.mark.parametrize('action', ['--task', '--budget-times'])
+def test_later_winners_show_the_time_of_the_attempt_only(action, capsys):
+    assert master.main([action, 'caco2']) == 0
+    report = capsys.readouterr().out
+    assert 'seconds for the last attempt across budgets' in report
+    assert 'Original fold 2 · 42,355.5 s · RMSE · dnn 0.28074213 at 2000, svm 0.28717723 at 250' in report
+    assert report.count('Original fold ') == 3
+    assert 'settings timed' not in report
+    assert master.main([action, 'ddg_combined']) == 0
+    report = capsys.readouterr().out
+    assert 'Capped fold 0 · 12,344.7 s · Spearman · dnn 0.39020954 at 25' in report
+    assert 'Uncapped fold 0 · 9,937.7 s · Spearman · dnn 0.29446723 at 1000' in report
+
+
+def test_queue_topic_only_shows_latest_coverage(capsys):
+    assert master.main(['--topic', 'queue']) == 0
+    report = capsys.readouterr().out
+    assert '338 ready calculations' in report and '377 waiting jobs' in report
+    assert '39 spare' in report and '--next status' in report
+    assert '248' not in report and '14441923' not in report
+    assert len(report.splitlines()) <= 10
+    assert max(map(len, report.splitlines())) <= 88
+
+
+def test_waiting_jobs_and_ready_work_in_the_same_preview():
     import re
 
-    assert master.main(['--topic', 'queue']) == 0
-    text = ' '.join(capsys.readouterr().out.split())
+    history = master._section_text(master.SUMMARY.read_text(), 'What did the earlier ARC reports show?')
+    text = ' '.join(master.plain(history).split())
     after = text.split('after opening the additional Pruned searches.', 1)[1].split('Three original searches', 1)[0]
     waiting, covered, ready = map(int, re.search(
         r'(\d+) waiting jobs covered (\d+) of (\d+) ready calculations', after).groups())
@@ -215,6 +245,10 @@ def test_c33_review_counts_named_tasks_once_and_separates_actual_width(capsys):
     assert 'logd | won on 4 of 5 folds | used over 2,000 on 4' in text
     assert 'herg | won on 3 of 5 folds | used over 2,000 on 3' in text
     assert 'abagym_EGFR 2/5' in text
+    assert master.main(['--c33', 'abagym_EGFR', 'logd', 'herg', 'caco2']) == 0
+    report = capsys.readouterr().out
+    assert 'C33 is planned on 14 of 20 prediction folds.' in report
+    assert 'would add 6 folds' in report and 'caco2 3/3' in report
     assert master.main(['--c33', 'abagym_EGFR', 'herg_ki']) == 0
     assert 'No additional C33 folds' in capsys.readouterr().out
     assert master.main(['--c33', 'logd', 'typo']) != 0

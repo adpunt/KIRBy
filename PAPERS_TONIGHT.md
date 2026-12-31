@@ -1,13 +1,13 @@
 # Papers 2 and 3 · master list
 
 ARC on 29 December at 15:56 UTC. Individual fold records only. The later totals are separate.
-Saved plan                    31 December at 00:52 UTC · 75 of 505 Pruned searches recorded complete. 71 verified, 4 awaiting score checks.
-Score checks                  73 of 195 originals recorded complete. 71 verified, 2 awaiting score checks. Both DDG additions on fold 0 also await verification.
-Queue                         10 active. 378 waiting jobs cover 336 ready calculations. No more jobs needed at this check.
+Saved plan                    received 31 December at 20:25 UTC · 77 of 505 Pruned searches recorded complete. 77 verified, 0 awaiting score checks.
+Score checks                  75 originals verified. Individual results identify 74. All required methods verified on 25 of 195 folds.
+Queue                         377 waiting jobs cover 338 ready calculations. The queue changed during the check.
 Individual fold table         29 December at 15:56 UTC
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
-Ginkgo                        Four tasks paused. All nine failures with added features matched the split error. Four automatic retries, five need review.
+Ginkgo                        Four tasks paused. Nine failures with added features matched the split error.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
 First paper experiments       C04 passed privately on hERG Ki. Check C01 on CDR L3 for the 13 tasks without a DNN.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
@@ -24,9 +24,9 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 ## Where to resume
 
-**31 December · keep the four Ginkgo pauses.** The [ARC check](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) matched all nine failures with added features against the saved group splits. Four can retry automatically after resuming. Five need a reviewed retry. No retry was released. The 16 failed original antibody searches require a separate review.
+**31 December · keep the four Ginkgo pauses.** The [ARC check](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) matched the first nine Ginkgo failures with added features against the saved group splits. Four can retry automatically after resuming. Five need a reviewed retry. No retry was released. The 16 failed original antibody searches require a separate review.
 
-**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 31 December check found no shortage of jobs. All 336 ready calculations had a match. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 31 December check found no shortage of jobs. All 338 ready calculations had a match in the latest report. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
@@ -79,6 +79,20 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) for `run_2026_12_18_72fe9ec7`. The 26 December 11:24 UTC report verified all 46 completed original searches and found no completed experiments in either paper. The ledger changed during verification. A checkout version cannot establish what a running job loaded or which settings are active.
 
 ### Are enough jobs waiting?
+
+**Report received 31 December at 20:25 UTC.** Keep the current jobs.
+
+377 waiting jobs covered all 338 ready calculations, leaving 39 spare. The queue changed during the check. No matching times were available for 306 calculations.
+
+Use `--next status` for the short ARC command.
+
+### What did the earlier ARC reports show?
+
+**31 December · details from the same report.** The exact time of the reading was unavailable.
+
+The 321 ready Pruned searches comprised 86 original, 116 capped and 119 uncapped. Fourteen pretraining searches and three FLAb builds brought the total to 338. The same total includes 275 first attempts, 58 timeout retries and five retries after failure. Each FLAb build can make 15 searches eligible, a net increase of 14 calculations. Check the counts again as builds finish.
+
+Six active searches had recent log progress. The earlier worker can report stale updates after a long score check. On ADME HLM capped fold 0, the recent pace suggested another 120 hours 39 minutes for pruning, against 24 hours 32 minutes left. The [restart check](PAPERS_ARC_NEXT.md#concurrent-interactive-work) used synthetic samples. The number of HLM scores saved on ARC still needs checking.
 
 **31 December, 00:52:10 UTC · no extra submission needed.** Slurm showed 10 active jobs and 378 waiting jobs, 377 medium and one long. All 336 ready calculations had a match by memory and wall time. ARC lacked matching times for 305 calculations. The 42 spare jobs by count cannot guarantee all searches will finish.
 
@@ -163,9 +177,9 @@ The [proposed worker and the Mac code](PAPERS_LEDGER_REVIEW/results.md#can-the-i
 
 ### Later Pruned scores
 
-ARC · 2026-12-31 00:52:10 UTC
+ARC · report received 2026-12-31 20:25 UTC
 
-Each line gives one finished attempt after the 29 December fold table. Times cover the last attempt only. Each model has its best inner validation score and requested feature count. Lower RMSE or higher MCC wins. A pending score cannot enter a comparison. Failed attempts appear separately below.
+Each line gives one finished attempt after the 29 December fold table. Times cover the last attempt only. Each model has its best inner validation score and requested feature count. Lower RMSE, higher MCC or higher Spearman wins. One more verified original lacked a task name and fold number. A pending score cannot enter a comparison. Failed attempts appear separately below.
 
 | Task | Fold | Method | Finished UTC | Seconds | Metric | Score at requested features |
 |---|---:|---|---|---:|---|---|
@@ -178,18 +192,17 @@ Each line gives one finished attempt after the 29 December fold table. Times cov
 | adme_hlm | 4 | Original | 2026-12-30 08:10:37 | 69110.1 | rmse | dnn 0.44337833 at 2000, svm 0.43954140 at 500 |
 | bh_doyle_plates | 2 | Original | 2026-12-30 10:26:17 | 43859 | rmse | lightgbm 15.231732 at 250, rf 15.332104 at 500 |
 | chembl_qsar_mpro | 3 | Original | 2026-12-30 11:08:21 | 49734.8 | rmse | dnn 0.66940584 at 2000, lightgbm 0.63848622 at 2000, rf 0.66205795 at 100 |
-| ddg_combined | 0 | Uncapped | 2026-12-30 17:36:52 | 9937.7 | spearman | pending |
-| caco2 | 0 | Original | 2026-12-30 22:01:41 | 3197.7 | rmse | pending |
-| caco2 | 1 | Original | 2026-12-30 22:49:02 | 2838.7 | rmse | pending |
-| ddg_combined | 0 | Capped | 2026-12-30 23:11:27 | 12344.7 | spearman | pending |
+| ddg_combined | 0 | Uncapped | 2026-12-30 17:36:52 | 9937.7 | spearman | dnn 0.29446723 at 1000, svm 0.45456611 at 500 |
+| caco2 | 0 | Original | 2026-12-30 22:01:41 | 3197.7 | rmse | dnn 0.28857781 at 2000, svm 0.29466878 at 1000 |
+| caco2 | 1 | Original | 2026-12-30 22:49:02 | 2838.7 | rmse | dnn 0.27907284 at 2000, svm 0.28984808 at 1000 |
+| ddg_combined | 0 | Capped | 2026-12-30 23:11:27 | 12344.7 | spearman | dnn 0.39020954 at 25, svm 0.45159044 at 500 |
+| caco2 | 2 | Original | not reported | 42355.5 | rmse | dnn 0.28074213 at 2000, svm 0.28717723 at 250 |
 
 Other original searches with individual ARC reports since the earlier table follow. This is a partial list.
 
 | Task | Fold | Latest observation |
 |---|---:|---|
 | nt_H3K27me3 | 1 | failed |
-| caco2 | 2 | running |
-| flab_binding_adams | 0 | running |
 
 ### Saved results on ARC
 
@@ -352,17 +365,17 @@ The ledger changed during the report. The totals describe the start of the check
 
 ### Where are all 195 folds?
 
-**31 December, 00:52:10 UTC.** Each line counts searches for one method. [Later scores](#later-pruned-scores) supplement the 29 December fold table. A recorded finish still needs the [score check](PAPERS_LEDGER_REVIEW/searches.md#which-pruned-scores-are-available-before-a-fold-finishes). Searches with an unsuccessful attempt can still be eligible for a retry.
+**Report received 31 December at 20:25 UTC.** [Later scores](#later-pruned-scores) supplement the 29 December fold table. “Unnamed” counts verified results without a task name and fold number in the report. These results count in the total. They cannot establish a particular task’s readiness or winning budget.
 
-| Pruned method | Planned | Recorded complete | Verified | Awaiting checks | Failed |
-|---|---:|---:|---:|---:|---:|
-| Original | 195 | 73 | 71 | 2 | 17 |
-| Capped | 155 | 1 | 0 | 1 | 5 |
-| Uncapped | 155 | 1 | 0 | 1 | 4 |
+| Pruned method | Planned | Recorded complete | Verified | Awaiting checks | Failed | Unnamed |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 195 | 75 | 75 | 0 | 17 | 1 |
+| Capped | 155 | 1 | 1 | 0 | 7 | 0 |
+| Uncapped | 155 | 1 | 1 | 0 | 6 | 0 |
 
-**All required methods.** At 00:52 UTC on 31 December, the ledger recorded every required method on 25 of 195 outer folds. The previous check verified 24 folds. AbAgym EGFR, CDR H3, CDR L3 and therapeutic humanness passed on all five folds. [Check the latest scores](PAPERS_ARC_NEXT.md#verify-pruned-scores-and-times) for both DDG additions on fold 0 and the Caco-2 originals on folds 0 and 1.
+**All required methods.** ARC verified every required method on 25 of 195 outer folds. AbAgym EGFR, CDR H3, CDR L3 and therapeutic humanness passed on all five folds. On DDG combined fold 0 the original SVM scored best across methods at 0.459054 inner Spearman. The capped DNN improved on the original DNN. [Scores and attempt times](PAPERS_LEDGER_REVIEW/searches.md#which-pruned-scores-are-available-before-a-fold-finishes).
 
-**Failures.** Sixteen original antibody searches, nine Ginkgo searches with added features and one original H3K27me3 search account for all 26 failures. [H3K27me3 fold 1](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) stopped while scoring views for similarity. The Ginkgo fix addresses a different split.
+**Failures.** Of 30 failed searches, 16 were original antibody searches and one was [H3K27me3 fold 1](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches). Of the 13 failures with added features, nine matched the Ginkgo split error. Four still need identification. Five retries after failure already count towards ready work.
 
 **29 December, 18:52:57 UTC · earlier Slurm check.** Of 195 original folds, 62 passed verification, 14 were active on different jobs, 88 were ready, 15 needed FLAb views and 16 needed a reviewed retry. The detailed table below predates the new interactive jobs.
 
@@ -495,7 +508,7 @@ The last detailed paper reports showed no verified production experiment results
 
 ### Which searches went above 2,000 features?
 
-**31 December · original Pruned.** 2,000 won outright on 20 of 71 verified folds. One more fold tied. Smaller budgets won on 50. Factor Xa fold 1 and Mpro fold 3 account for the two additional wins. Nine later verifications include no separate feature budget times.
+**31 December · original Pruned.** 2,000 won outright on 23 of 74 verified folds. One more fold tied. Smaller budgets won on 50. Twelve later scores included five more wins at 2,000, on Factor Xa fold 1, Mpro fold 3 and all three Caco-2 folds. ARC verified a 75th original without reporting its task or budget.
 
 **29 December, 15:55 UTC · original Pruned.** 2,000 won outright on 18 of 62 verified folds. One more fold tied. Smaller budgets won on 43. Count the best inner score across models once per fold.
 
@@ -509,11 +522,11 @@ The last detailed paper reports showed no verified production experiment results
 
 **Features used in October.** Of 122 selected hybrids requesting 8,000 in C33, 44 actually used 5,000 or more. Of those 44, 27 beat the held-out score at 2,000. On AbCoV KD, LightGBM did both on 4/5 folds. Check the current scores after the retries. Buchwald–Hartwig used 910–963. [The earlier records](PAPERS_LEDGER_REVIEW/budgets.md#can-the-two-october-records-be-combined) sometimes disagree on the rebuilt features.
 
-**All 39 tasks.** [Scores and times](PAPERS_LEDGER_REVIEW/budgets.md) cover 16 tasks. The other 23 need verified folds. Use `--budget-times` for a one-line comparison per measured task. Add a task name for model scores, times and October C33 results where available. Gains and times at exactly 5,000 are unmeasured. No budget has changed.
+**All 39 tasks.** [Paired times](PAPERS_LEDGER_REVIEW/budgets.md) cover 16 tasks. The other 23 lack comparable times. Later scores bring the number of named tasks to 19. Use `--budget-times caco2` to see each new score and attempt time beside the October results. No exact 5,000-feature gain or time has been measured.
 
 **Main Pruned searches.** All 39 stop at 2,000 requested features in the general search and 500 for kNN. An uncapped hybrid can include more features than requested.
 
-**Before prediction.** On allowing all eligible C33 budgets to win, Adelaide wrote on 29 December, “sure but this means it needs to be run upfront with the pruned searches, and this is a per-dataset question (something for the new datasets chat)”. Use `--c33` for all 39 tasks or `--c33 logd` for one. Nine tasks have five verified original Pruned folds. Seven of those also have five C33 folds planned. The [new dataset decision](PAPER2_DATASETS/step5.md#should-c33-run-upfront) belongs in Step 5. The [per-dataset command](PAPERS_ARC_NEXT.md#after-a-dataset-decision) passed a local check on a temporary ledger. No C33 task has been selected on ARC.
+**Before prediction.** On allowing all eligible C33 budgets to win, Adelaide wrote on 29 December, “sure but this means it needs to be run upfront with the pruned searches, and this is a per-dataset question (something for the new datasets chat)”. Use `--c33` for all 39 tasks or `--c33 logd` for one. Ten named tasks have five verified original Pruned folds. Seven of those also have five C33 folds planned. The [new dataset decision](PAPER2_DATASETS/step5.md#should-c33-run-upfront) belongs in Step 5. The [per-dataset command](PAPERS_ARC_NEXT.md#after-a-dataset-decision) passed a local check on a temporary ledger. No C33 task has been selected on ARC.
 
 **Paper 2 · C33.** This experiment runs a separate Reduced search. Pruned supplies a shorter list of settings. C33 adds its own budgets of 4,000 and 8,000 features on all 39 tasks and others based on the training sample count. The [current plan](PAPERS_LEDGER_REVIEW/budgets.md#which-folds-can-supply-a-winner) covers 141 of 195 outer folds. Twelve tasks have all five and 27 have only folds 0–2. The LogD DNN selected 5,028 on outer fold 3 in October. The December plan omits that comparison.
 
@@ -713,11 +726,11 @@ The [AC checklist](PAPER3_IMPLEMENTATION/25_AC_completion.md) records the decisi
 - [x] **Check earlier results.** The first 55 original Pruned folds passed, including Mpro fold 0 and all five hERG Ki folds. The three QM9 builds and hERG blocking passed file and header checks.
 - [x] **Check the four finishes since 05:37 UTC.** Mpro fold 1, Doyle plates fold 0, Factor Xa fold 0 and MDR1 fold 3 [passed at 12:11 UTC](#saved-results-on-arc).
 - [x] **Reconcile the 48 claims with Slurm.** At 04:27 UTC all 48 were eligible after timeouts. For subsequent starts, see [the latest counts](#are-enough-jobs-waiting).
-- [x] **Include every Pruned method.** All 505 searches are in the December plan. Check the first new result for each method when it finishes.
-- [x] **Check waiting jobs after submission.** On 31 December at 00:52 UTC [378 jobs covered all 336 ready calculations](#are-enough-jobs-waiting). Check again after opening more work.
+- [x] **Include every Pruned method.** All 505 searches are in the December plan. The first capped and uncapped results passed the score check on DDG combined fold 0.
+- [x] **Check waiting jobs after submission.** The [latest report](#are-enough-jobs-waiting) matched 338 ready calculations to 377 waiting jobs. Recheck as more work opens.
 - [ ] **Check the similarity and distance coefficients across Paper 3.** Receive the Cliff settings review. Compare saved inputs and outputs before opening any affected calculation. Check C04 separately.
 - [x] **Compare the available budgets.** Account for [all 39 tasks](PAPERS_LEDGER_REVIEW/budgets.md) and add the budget review to Step 5. December timings cover 16 tasks.
-- [ ] **Check larger winners in prediction.** Compare on each task’s own training folds. Plan C33 with Pruned for each selected dataset. The [three recommendations](PAPERS_LEDGER_REVIEW/budgets.md#first-recommendations-for-the-39-current-tasks) need four extra folds in total, two each for LogD and hERG blocking. EGFR has all five. Review augmentation separately. Keep the exact 5,000 score and time open. Revisit the 23 tasks awaiting December timings.
+- [ ] **Check larger winners in prediction.** Compare on each task’s own training folds. Plan C33 with Pruned for each selected dataset. The [four recommendations](PAPERS_LEDGER_REVIEW/budgets.md#first-recommendations-for-the-39-current-tasks) would need six more comparisons, two each for Caco-2, LogD and hERG blocking. EGFR has all five. Review augmentation separately. Keep the exact 5,000 score and time open. Revisit the 23 tasks awaiting December timings.
 - [ ] **Keep new initial sweeps to reviewed S tasks.** Wait for the T defaults and a separate release. Confirm the approved inventory and a real isolated fit before deployment.
 - [x] **Identify alternatives for all 16 failed antibody folds.** The ARC checks matched the latest attempts and found finite alternatives. This is diagnostic evidence only.
 - [x] **Check the proposed worker with the nine local ARC changes.** The private copy read all 129 completed calculations and matched the 16 failures.

@@ -10,9 +10,9 @@ For each selected task, schedule C33 with Pruned. The order within a task matter
 
 ### First recommendations for the 39 current tasks
 
-**31 December.** The [nine later original searches](../PAPERS_TONIGHT.md#later-pruned-scores) bring the verified total to 71 folds on 18 tasks. A request for 2,000 features won outright on 20 folds and tied on one. Factor Xa fold 1 and Mpro fold 3 supplied the new wins. Matched timing evidence still covers the 62 folds on 16 tasks below. The elapsed time of a whole attempt cannot measure the cost of a feature budget.
+**31 December.** ARC verified 75 original searches. The [individual scores](../PAPERS_TONIGHT.md#later-pruned-scores) identify 74 folds on 19 tasks. The remaining result lacks a task name and score in the report. Of the 74, 2,000 features won outright on 23 and tied on one. The five additional wins since the paired timing check came from Factor Xa fold 1, Mpro fold 3 and Caco-2 folds 0–2. Paired times still cover 62 folds on 16 tasks. A whole attempt time cannot measure the cost of a single budget.
 
-[October](c33_choices.tsv) measured larger budgets on 13 tasks. [December](budget_outcomes.tsv) measured Pruned up to 2,000 on 16, including seven of those 13. Seventeen tasks have neither result yet. I recommend starting with the three tasks where requests over 2,000 beat the best smaller request on a majority of the October folds. This is a recommendation for the order of review. Every task remains in the report.
+[October](c33_choices.tsv) measured larger requests on 13 tasks. Eight also have individual December Pruned scores, giving 24 tasks with at least one source and 15 still missing both. I recommend four for review. LogD, hERG blocking and EGFR had larger wins on a majority of October folds. Caco-2 had two larger wins, and its DNN now wins at the December limit on all three reported folds.
 
 The October comparison has 61 usable folds. Count a win only when the larger request beat every request up to 2,000 on that fold.
 
@@ -30,12 +30,14 @@ Both exceptions came from EGFR. Fold 1 improved from Spearman 0.4442 at 100 to 0
 | LogD | 4 | 4 | 2 |
 | hERG blocking | 3 | 3 | 2 |
 | AbAgym EGFR | 3 | 2 | 0 |
+| Caco-2 | 2 | 2 | 2 |
 
 - **LogD.** The DNN won at requests of 8,044, 4,022, 5,028 and 3,016 on folds 0, 1, 3 and 4. It used 2,904–4,394 features. Inner RMSE fell by 0.0002–0.0052 on those folds. The October comparison took 30 h 56 min.
 - **hERG blocking.** LightGBM won at requests of 7,640, 6,112 and 3,056 on folds 0, 1 and 2. It used 3,022–4,931 features and gained 0.0007–0.0016 AUROC. One further fold tied. The comparison took 21 h 44 min.
 - **AbAgym EGFR.** The SVM won at 4,000 on fold 0 and 8,000 on folds 1 and 4. It gained 0.0009–0.0158 Spearman. The comparison took 3 h 49 min.
+- **Caco-2.** The October DNN requested 8,000 and used 7,672 and 7,507 features on folds 1 and 2. Inner RMSE fell from 0.2829 to 0.2811 and from 0.2810 to 0.2804. The whole comparison took 17 h 1 min. December inner RMSE at 2,000 was 0.288578, 0.279073 and 0.280742 on folds 0–2. Those attempts took 3,197.7, 2,838.7 and 42,355.5 seconds. Use the current training folds for a fresh comparison before prediction.
 
-October scores were printed to four decimals. An EGFR request for 4,000 used only 1,911 features. Count the budget separately from the features used. October HTC times include the earlier comparison at every budget. December ARC costs above 2,000 remain unmeasured. Caco-2 had two larger wins and hERG Ki one. The other eight October tasks had none.
+October scores were printed to four decimals. An EGFR request for 4,000 used only 1,911 features. Count the budget separately from the features used. October HTC times include the earlier comparison at every budget. December ARC costs above 2,000 remain unmeasured. hERG Ki had one larger win. The other eight October tasks had none.
 
 **Next to check · ADME RLM.** A request for 2,000 won on all four completed folds across models. Mean SVM inner RMSE fell from 0.49295 to 0.49173. Time for the paired settings rose from 12,517 to 17,871 seconds. Check fold 4 and the usable widths. There is no measurement over 2,000 yet. Including RLM for predictions would require two further folds.
 
@@ -122,7 +124,7 @@ C33 multiplied 4,022 samples in the smallest training set by 1.25 and rounded to
 
 ## Which folds can supply a winner?
 
-The [October rule](../tests/experiments/_shared.py#L4449) kept all five comparison folds on a named list of tasks whose searches took under an hour per fold. Other tasks kept the first three to limit repeated searches. Among the current 39 tasks, 12 have five C33 folds and 27 have three. The [current C33 plan](tasks.tsv) therefore covers **141 of 195 outer folds**. Only using C33 for prediction on all 39 tasks would require all 54 extra comparisons. The three recommendations above cover 11 of 15 folds already and would require four more. The original Pruned plan covers all 195 folds. On the terminal list, `--budget-winners` followed by a task name shows that task’s planned folds above its October scores. No C33 calculation was reported complete in the December run.
+The [October rule](../tests/experiments/_shared.py#L4449) kept all five comparison folds on a named list of tasks whose searches took under an hour per fold. Other tasks kept the first three to limit repeated searches. Among the current 39 tasks, 12 have five C33 folds and 27 have three. The [current C33 plan](tasks.tsv) therefore covers **141 of 195 outer folds**. Only using C33 for prediction on all 39 tasks would require all 54 extra comparisons. For the four recommendations above, the plan covers 14 of 20 folds. Comparing on all five folds for these tasks would require six more. The original Pruned plan covers all 195 folds. On the terminal list, `--budget-winners` followed by a task name shows that task’s planned folds above its October scores. No C33 calculation was reported complete in the December run.
 
 The December plan includes 53 of the 61 October task and fold numbers. Within those 53 earlier results, 4,000 or 8,000 beat the best smaller option on eight folds. All larger budgets together improved on eleven. Two more October wins came from LogD folds 3 and 4. These counts compare the planned fold numbers. They do not establish matching training samples.
 

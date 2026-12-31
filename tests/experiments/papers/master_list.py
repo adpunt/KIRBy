@@ -246,13 +246,15 @@ def read_budgets(tasks, snapshot, path=BUDGETS, *, outcome_path=OUTCOMES):
     return winners
 
 
-def later_scores(tasks, summary, snapshot):
+def later_scores(tasks, summary, snapshot, *, details=None):
     """Reconcile later finishes without treating recorded attempts as verified scores."""
     from datetime import datetime
 
     section = _section_text(summary, 'Later Pruned scores')
     date, _, entries, _, other = section.split('\n\n')
-    end = datetime.fromisoformat(date.removeprefix('ARC · ').removesuffix(' UTC'))
+    report_time = date.removeprefix('ARC · ').removesuffix(' UTC')
+    received = report_time.startswith('report received ')
+    end = datetime.fromisoformat(report_time.removeprefix('report received '))
     with FOLDS.open(encoding='utf-8') as source:
         start = datetime.fromisoformat(next(csv.DictReader(source, delimiter='\t'))['as_of_utc'])
     data = entries.splitlines()
@@ -270,7 +272,9 @@ def later_scores(tasks, summary, snapshot):
         fold, seconds = int(f), float(elapsed)
         key = task, fold
         if (task not in tasks or fold not in range(5) or method not in methods
-                or key in methods[method] or not start < datetime.fromisoformat(finish) <= end
+                or key in methods[method]
+                or (finish == 'not reported' and not received)
+                or (finish != 'not reported' and not start < datetime.fromisoformat(finish) <= end)
                 or not math.isfinite(seconds) or seconds <= 0
                 or method != 'Original' and not tasks[task]['donors']
                 or method == 'Original' and snapshot[1][task][fold] == 'verified'
@@ -292,6 +296,8 @@ def later_scores(tasks, summary, snapshot):
             values[model] = score, budgets
         if values.keys() != set(tasks[task]['models']):
             raise ValueError(f'Check the models on the later Pruned search for {key}')
+        if details is not None:
+            details[task, fold, method] = seconds, metric, reported
         choose = min if metric == 'rmse' else max
         best = choose(score for score, _ in values.values())
         methods[method][key] = {model: budgets for model, (score, budgets) in values.items()
@@ -303,10 +309,14 @@ def later_scores(tasks, summary, snapshot):
         count = 5 * sum(method == 'Original' or bool(task['donors']) for task in tasks.values())
         base = _counts(snapshot[1])['verified'] if method == 'Original' else 0
         pending = sum(winner is None for winner in events.values())
-        complete = base + len(events)
-        line = f'| {method} | {count} | {complete} | {complete - pending} | {pending} | '
         lines = [s for s in report.splitlines() if s.startswith(f'| {method} | ')]
-        if len(lines) != 1 or not lines[0].startswith(line):
+        if len(lines) != 1 or not re.fullmatch(rf'\| {method} (?:\| [0-9]+ ){{6}}\|', lines[0]):
+            raise ValueError(f'Check the later Pruned totals for {method}')
+        expected, complete, checked, awaiting, failed, unnamed = map(int, lines[0].split('|')[2:-1])
+        # Count verified searches without individual reports only in the totals.
+        if (expected != count or complete != base + len(events) + unnamed
+                or checked != complete - pending or awaiting != pending or complete + failed > count
+                or (unnamed and not received)):
             raise ValueError(f'Check the later Pruned totals for {method}')
         total += complete
         planned += count
@@ -329,6 +339,17 @@ def later_scores(tasks, summary, snapshot):
         states[task][fold] = status
     current = date.removeprefix('ARC · '), {task: tuple(values) for task, values in states.items()}
     return current, methods
+
+
+def show_recent_scores(task, details):
+    """Separate whole attempts from the timed comparisons at two budgets."""
+    entries = sorted((fold, method, data) for (name, fold, method), data in details.items()
+                     if name == task)
+    if not entries:
+        return
+    print('Later ARC scores · inner validation · seconds for the last attempt across budgets')
+    for fold, method, (seconds, metric, scores) in entries:
+        print(f'  {method} fold {fold} · {seconds:,.1f} s · {_metric(metric)} · {scores}')
 
 
 def read_times(tasks, path=TIMES):
@@ -402,7 +423,7 @@ def show_times(tasks, times, only, outcomes, earlier, gains_by_fold):
             gains = ', '.join(f"{m} {r['gain']:+.5f}" for m, r in models.items())
             metric = _metric(next(iter(models.values()))['metric'])
             print(f'{task:24} {best:<4} {first:7,.0f} → {second:6,.0f}    {metric} {gains}')
-        print('* One further fold tied at 2,000. Add a task name for scores and earlier C33 results.')
+        print('* One further fold tied at 2,000. Add a task name for later scores and earlier C33 results.')
         missing = [task for task in tasks if task not in times]
         print(textwrap.fill(f'Awaiting comparable results on {len(missing)} tasks · ' +
                             ', '.join(missing), width=88))
@@ -576,7 +597,7 @@ def show_c33(tasks, snapshot, earlier, requested, *, outcomes):
     print('C33 · proposed for selected datasets. No C33 search opened on ARC.')
     print('After all five Pruned folds on a task, C33 can run while other tasks continue.')
     print('Compare all eligible budgets by inner validation on the same training fold before prediction.')
-    print(f'Original Pruned folds verified on ARC · {date}. C33 folds are planned only.')
+    print(f'Original Pruned folds identified and verified on ARC · {date}. C33 folds are planned only.')
     print('October wins above 2,000 compare inner scores. Time covers the whole October attempt.')
     print(f"{'Task':24} {'Pruned':>7} {'C33 plan':>9} {'Oct wins':>9} {'Oct seconds':>12} {'Donors':>7}")
     missing, complete, both = 0, 0, 0
@@ -989,7 +1010,7 @@ def show_table(paragraph):
     """Keep the units and each option together when reading a comparison in Terminal."""
     headings, *entries = [[plain(p.strip()) for p in line.strip('|').split('|')]
                           for line in paragraph.splitlines()]
-    if headings in (['Pruned method', 'Planned', 'Recorded complete', 'Verified', 'Awaiting checks', 'Failed'],
+    if headings in (['Pruned method', 'Planned', 'Recorded complete', 'Verified', 'Awaiting checks', 'Failed', 'Unnamed'],
                     ['Representation', 'Manhattan', 'Cosine', 'Minkowski p = 0.5'],
                     ['Importance method', 'Weighted RMSE', 'Change in RMSE']):
         values = [headings] + [v for v in entries
@@ -1363,7 +1384,8 @@ def main(argv=None):
         budgets = args.budget_times or args.task or args.check or args.topic == 'budgets'
         if args.folds or budgets or args.c33 is not None or args.topic == 'folds':
             snapshot = read_folds(tasks, summary)
-            latest, methods = later_scores(tasks, summary, snapshot)
+            details = {}
+            latest, methods = later_scores(tasks, summary, snapshot, details=details)
             recent = {key: scores for key, scores in methods['Original'].items() if scores}
         if args.c33 is not None:
             outcomes = read_outcomes(snapshot)
@@ -1384,6 +1406,7 @@ def main(argv=None):
                     read_budget_choices(earlier)
             if args.budget_times:
                 show_times(tasks, times, args.budget_times, outcomes, earlier, gains_by_fold)
+                show_recent_scores(args.budget_times, details)
                 if args.budget_times == 'all' or args.budget_times in earlier[0]:
                     task = '' if args.budget_times == 'all' else ' ' + args.budget_times
                     print(f'October inner validation winners · --budget-winners{task}')
@@ -1448,6 +1471,7 @@ def main(argv=None):
                 parser.error('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv or --intake.')
             task_summary(args.task, tasks[args.task], latest, pretraining, winners,
                          earlier=snapshot, methods=methods)
+            show_recent_scores(args.task, details)
             for (task, fold), (result, detail) in outcomes.items():
                 if task == args.task and detail == 'pending':
                     label = {'win': '2,000 won', 'tie': '2,000 tied', 'smaller': 'A smaller budget won'}

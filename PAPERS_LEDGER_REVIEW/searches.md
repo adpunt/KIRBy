@@ -17,7 +17,7 @@ Each line names a training split with one group in the part used for scoring vie
 | H3K27me3 | 1 | 3 | 497 | 479 | 3 |
 | Promoter TATA | 2 | 3 | 482 | 429 | 2 |
 
-The other 148 inner training splits and all 30 outer training sets already had at least two groups in the first part. The TATA risk is local only. ARC input hashes still need comparison. No fitted result, split or live setting changed.
+The other 148 inner training splits and all 30 outer training sets already had at least two groups in the first part. The TATA risk is local only. On ARC, the H3K27me3 labels, groups, outer training and test indices and inner splits all matched the Mac. The 497 validation samples came from chromosome 1 alone, with 180 negatives and 317 positives. No fitted result, split or live setting changed.
 
 **31 December · input checks.** The [ARC reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) checks the original Pruned records on these two folds. The five checksums cover labels, chromosome groups, outer training indices, outer test indices and all ordered inner splits. The [Mac reproduction](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc31b.log) matched both local records. A match on ARC would confirm the search inputs only. It cannot establish that the alternative gives finite scores or that TATA failed.
 
@@ -30,11 +30,19 @@ The other 148 inner training splits and all 30 outer training sets already had a
 
 Each allocation divided ten features between two representations by performance weighting. The check used the saved feature arrays to compute the individual scores and then gave the scores and widths to the allocator for every pair. It took 11.47 seconds on H3K27me3 and 3.96 seconds on promoter TATA. It tested neither the full hybrid nor prediction accuracy. The earlier H3K27me3 cache recorded sequence order on a later load. The TATA cache recorded order when built.
 
-The [December reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) now compares the saved feature widths, values and order as well as the splits. [Both local records](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc350c.log) matched. The ARC comparison and the choice about changing these two internal splits remain open. No other fold, search or live setting changed.
+The [December reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) now compares the saved feature widths, values and order as well as the splits. [Both local records](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc350c.log) matched. The digest combining H3K27me3 view order, widths and saved values differed on ARC (`deeba83a…`) and Mac (`12628c90…`). This digest alone cannot distinguish an order or width difference from different values. The comparison by view, the TATA split check on ARC and the choice about changing the two internal splits remain open. No other fold, search or live setting changed.
 
 ## Which Pruned scores are available before a fold finishes?
 
-**31 December, 00:52 UTC.** The [later scores](../PAPERS_TONIGHT.md#later-pruned-scores) add nine verified originals to the earlier 62. Caco-2 folds 0 and 1 and both DDG additions for fold 0 were recorded complete. Their score checks remain separate.
+**Report received 31 December at 20:25 UTC.** The [later scores](../PAPERS_TONIGHT.md#later-pruned-scores) bring the verified total to 75 originals and both DDG additions on fold 0. One original still lacks a task name and fold number in the report. Caco-2 DNN won at 2,000 features on folds 0–2.
+
+**DDG combined, fold 0.** Each score is the best inner Spearman for that model and method. Time covers the last attempt across both models. The DNN gained 0.08279 with the cap, but the original SVM still scored highest.
+
+| Method | DNN at requested features | SVM at requested features | Last attempt in seconds |
+|---|---:|---:|---:|
+| Original | 0.30741930 at 100 | 0.45905378 at 500 | 2,590.7 |
+| Capped | 0.39020954 at 25 | 0.45159044 at 500 | 12,344.7 |
+| Uncapped | 0.29446723 at 1,000 | 0.45456611 at 500 | 9,937.7 |
 
 **30 December · ARC at `1e8bd145`.** A missing original score in `ledger.py search-report` can mean a capped or uncapped search is still outstanding. The [score report](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/tests/slurm_scripts/papers_tonight.py) checks each saved method independently. Only a fold with all requested methods verified on the same inputs can supply a prediction.
 
