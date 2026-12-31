@@ -20,29 +20,31 @@ def _seconds(value):
     return None
 
 
-def _costs(path, source, attempt_seconds):
-    """Read finite original prediction scores after all three checks in _read."""
+def _costs(path, source, attempt_seconds, *, method='none'):
+    """Read one verified method. Uncapped additions can exceed the requested budget."""
     from experiments.reduced_search import clean_tier
 
+    if method not in ('none', *main_augmentation.METHODS):
+        raise ValueError('Check the Pruned method before reading times')
     task, fold, models = source['task'], source['fold'], source['models']
     choose = min if source['lower_is_better'] else max
     records = defaultdict(dict)
     query = """SELECT model, budget, allocation_method, importance_method, internal_evaluator,
                       rep_count, score_mean, n_features, time_seconds
-               FROM results WHERE tier=? AND objective='predictive' AND aug_strategy='none'
+               FROM results WHERE tier=? AND objective='predictive' AND aug_strategy=?
                  AND rep_subset='all' AND tune=''"""
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('PRAGMA query_only=ON')
         for name, budget, allocation, importance, evaluator, count, score, width, seconds in db.execute(
-                query, (clean_tier(task),)):
+                query, (clean_tier(task), method)):
             budget = int(budget)
             key = allocation, importance, evaluator, count
             by_setting = records[name, budget]
             if (name not in models or budget not in BUDGETS or key in by_setting
                     or type(score) not in (float, int) or not math.isfinite(score)
-                    or type(width) is not int or width < 1 or width > budget):
-                raise ValueError(f'Check the saved original configuration in {path}')
+                    or type(width) is not int or width < 1 or (method != 'uncapped' and width > budget)):
+                raise ValueError(f'Check the saved {method if method != "none" else "original"} configuration in {path}')
             by_setting[key] = score, width, _seconds(seconds)
 
     for name, model in models.items():
@@ -77,8 +79,8 @@ def _costs(path, source, attempt_seconds):
             previous = budget
 
 
-def _print_costs(costs):
-    print('Budget times | original Pruned | inner validation | 1,000 then 2,000 requested features | '
+def _print_costs(costs, *, label='original'):
+    print(f'Budget times | {label} Pruned | inner validation | 1,000 then 2,000 requested features | '
           'seconds for the same settings across all inner folds | excludes pruning and shared work')
     by_model = defaultdict(dict)
     for item in costs:
