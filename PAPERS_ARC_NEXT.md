@@ -197,13 +197,13 @@ The preview covers ready calculations only. It counts waiting jobs by memory and
 
 ## First Crop check on ARC
 
-**Passed 31 December.** The [private Crop check](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) verified 660 proposed keys and ran one 200-tree fit in 25.84 seconds. No repeat needed. The Mac reader keeps the original command under `--next crop`.
+**31 December.** The [private fit](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc) passed in 25.84 seconds. Use this [read-only preview](PAPERS_LEDGER_REVIEW/crop.md#can-one-checked-fit-start-separately) in an ARC interactive session. The Mac reader prints the same command with `--next crop`.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show 9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- 9711aebae3d4
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show bcce20ed6b9e:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- bcce20ed6b9e preview
 ```
 
-The check compares the saved recovery example and checks one proposed QUANT fit with 200 trees using the archive training samples alone. A successful earlier fit is kept. Neither the live settings nor the production queue changes.
+The preview reads the current initial sweep counts from the December ledger. It checks the stored result against the approved time limit and compares the 200-tree predictions with the Mac. The separate plan stays closed. No fit runs and no jobs are submitted.
 
 ## Check the queue after submission
 

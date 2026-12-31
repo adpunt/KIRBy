@@ -59,6 +59,20 @@ The [Mac check of this command’s Python code](file:///Volumes/seagate/papers_l
 
 **What remains outside the 660.** The 330 Full additions need starting views selected on validation. Keep the research list, converted vectors and source comparisons separate and visible. This check cannot establish their coverage. Preserve both the 120-second diagnostics and any existing matching fits.
 
+### Can one checked fit start separately?
+
+**31 December · yes in the private Mac preview.** With 4 hours and 16 GiB the worker could start exactly one ordinary CPU fit. With 3 hours left it refused the fit because the limit leaves no time for setup and verification. A GPU worker could not take it. The test read the saved Mac result. No model trained.
+
+The [preview](crop_arc/first.py) checks the saved job, memory, ordered training samples, inputs, predictions and full request list. It compares eight checksums for the 200-tree QUANT example with the Mac. It reports any differences in predictions or probabilities. Different inputs stop the check.
+
+Use the following command inside an ARC interactive session. It reads the December counts, keeps the private plan closed and never starts fitting. An ordinary fit starts with no score. The earlier diagnostic cannot supply its production result.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show bcce20ed6b9e:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- bcce20ed6b9e preview
+```
+
+The other 659 requests remain in the full comparison list. The 330 additions still need starting fits. Model selection remains closed. [Mac evidence](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/pr331b.log) · [Tests](../tests/test_papers_crop_arc.py)
+
 ### Checks before the first Crop fits
 
 **30 December · private Mac check.** The [private copy](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/series_private_4eb27aab358b.tgz) reproduced all 660 proposed standalone CPU fit names and read the saved result for 200 trees. In the [test with four workers](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/release307c.log), each took a different fit. With 10,800 seconds left no new three-hour fit could start because setup and verification also require time. With four hours left all 660 were eligible before the first claim. The [files](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/assembly307.json) remain on the Mac. ARC later verified the [first request](#first-10800-second-key-on-arc) using its private key. The live ledger had zero initial fits at 01:28 UTC.

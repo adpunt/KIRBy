@@ -508,7 +508,7 @@ def test_single_command_for_queue_or_private_checks(action, tmp_path, capsys, mo
         assert line == master._arc_command() + ' ' + action
     else:
         assert line in (master.REVIEW / 'crop.md').read_text().splitlines()
-        assert line.endswith('9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- 9711aebae3d4')
+        assert line.endswith('bcce20ed6b9e:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- bcce20ed6b9e preview')
     assert not any(part in line for part in ('--preview-id', '--apply', 'git pull', ' install', 'sbatch'))
     guide = tmp_path / 'guide.md'
     guide.write_text(master.ARC.read_text().replace(line, line + ' --apply'))
