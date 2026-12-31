@@ -181,6 +181,54 @@ CHROMOSOMES = {
 }
 
 
+# Registered originals on the same ordered 5,000 samples used in the Mac split check.
+CHROMOSOME_INPUTS = {
+    'nt_H3K27me3': {
+        'mistral_dna': (768, '2652541c96fcf27fce920580a069800de346fd2773d56fc568d4c82b471074bc'),
+        'grover_dna': (768, '53f1291ddd2d07c34edb631c1c64e4d0ab984e57535c12c382148c3a0367b1b8'),
+        'hyenadna': (256, 'd96d1305cb880077341d36333d2dda40ad3419216b93ce9c5516f14419a2efda'),
+        'nt_v2_250m': (768, '87e161adfdc9fcb09d98e784eed691acdec99b2d46ce47bf7264db0698117325'),
+        'nt_v2_500m': (1024, '9857128353d67ad31bfd82bb0eab2313371cb64e2500182998f71ab3cff649fc'),
+        'tnf_canonical': (136, '8acea145e06a6cd2bc187c72898716d764d711feaf1c80c7dc1725e6a26003db'),
+        'kmer3': (64, '4a9f45e4fc66e7bed36024d749d15fc103ff8abcc9446c4c90f2bbd8c3cf0c15'),
+        'kmer5': (1024, '8549282b25227831e99e469ab6afdee2d41d92735e78f4aa9b5f23a642b98002'),
+        'tetranuc_freq': (256, '0c200ec75724cb8d355ae2b63fd9265ed848903efdd4c98a4f42b060899866d4'),
+        'kmer6': (4096, '35180607f4a1d2769c162b8672b4d0c669c4e5bbfd4a8539e20f5d70655da371'),
+    },
+    'nt_promoter_tata': {
+        'mistral_dna': (768, 'b8a6a30b3ba3938ab18e38ec069f7810b46cb2b131ef1f1ee17d01e92842c882'),
+        'grover_dna': (768, 'c15284f83298b921825f543460a68c27396d3c94c44123aa0ee2d557d5cc4d26'),
+        'hyenadna': (256, 'c81a6e3aff0e4eef510ab5c0cf3f2edfc5cb4987439233a512b51985072fbe45'),
+        'kmer6': (4096, '10285f7249db06d02c9bf632c202b54cd0d4877167f190e88858e76f0db59483'),
+        'kmer5': (1024, 'e3a912583cd92c13b44fe0bbdae48a624284310215f4b218d0412ac064566928'),
+        'tnf_canonical': (136, 'c5d3fcb63703eefe6fa21e8cac0cc8650200c4408ef41074a617358ccf63226c'),
+        'kmer4': (256, '87261d7507d85a73c20c6a098d65deab76935db03827cce7d852b01ce79978a3'),
+        'nt_v2_500m': (1024, '52169f21a9918d8f918bbed5f321835d290b04cc41c4f6557df0f0e1be936c9e'),
+        'nt_v2_250m': (768, 'dc7e02b9b1c47b97e2eb29bc5bf78751a2987c827fd96313bd209ca5ce70d0ef'),
+    },
+}
+
+
+def _matrix_check(task, record):
+    """Read the saved matrix digests only. This does not load features on a login node."""
+    expected = CHROMOSOME_INPUTS[task]
+    order = record.get('view_order')
+    widths = record.get('widths')
+    digests = record.get('views_sha256')
+    if not (isinstance(order, list) and isinstance(widths, dict) and isinstance(digests, dict)):
+        return 'incomplete feature record'
+    if (not all(isinstance(v, str) for v in order) or len(order) != len(expected)
+            or set(order) != expected.keys() or widths.keys() != expected.keys() or digests.keys() != expected.keys()):
+        return 'different set of representations'
+    changed = [k for k, (n, digest) in expected.items()
+               if type(widths[k]) is not int or widths[k] != n or digests[k] != digest]
+    if changed:
+        return 'different width or feature values for ' + ', '.join(changed)
+    if order != list(expected):
+        return 'feature values agree but representation order differs'
+    return f'{len(expected)} ordered feature arrays match the saved Mac digests'
+
+
 def _unique_fields(pairs):
     data = dict(pairs)
     if len(data) != len(pairs):
@@ -204,7 +252,7 @@ def _split_check(path, task, fold, expected):
     changed = [name for name, value in expected.items() if record.get(name + '_sha256') != value]
     if changed:
         return 'missing or different ' + ', '.join(changed)
-    return 'labels, groups and both sets of folds match the Mac'
+    return 'labels, groups and both sets of folds match the Mac | ' + _matrix_check(task, record)
 
 
 def chromosome_inputs(cfg):

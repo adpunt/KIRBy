@@ -43,6 +43,37 @@ def test_status_reads_two_chromosome_checks_without_opening_another_worker(shell
     assert len(shell) == 1 and '--status' in shell[0]
 
 
+@pytest.mark.parametrize('task,fold,count', [('nt_H3K27me3', 1, 10), ('nt_promoter_tata', 2, 9)])
+def test_all_ordered_vector_digests_and_widths(tmp_path, capsys, task, fold, count):
+    from experiments.papers import ledger
+
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    ref = arc.CHROMOSOME_INPUTS[task]
+    order = list(ref)
+    widths = {v: item[0] for v, item in ref.items()}
+    hashes = {v: item[1] for v, item in ref.items()}
+    key = order[-1]
+    path = _write_split(cfg, task, fold, view_order=order, widths=widths, views_sha256=hashes)
+    start = path.read_bytes()
+    arc.chromosome_inputs(cfg)
+    assert f'{count} ordered feature arrays match the saved Mac digests' in capsys.readouterr().out
+    assert path.read_bytes() == start
+    for differences, expected in (
+            (dict(view_order=order[:-1] + order[:1]), 'different set'),
+            (dict(view_order=order[::-1]), 'order differs'),
+            (dict(view_order=[{}]), 'different set'),
+            (dict(widths=dict(widths, **{key: widths[key] + 1})), 'different width or feature values for ' + key),
+            (dict(widths=dict(widths, **{key: float(widths[key])})), 'different width or feature values for ' + key),
+            (dict(views_sha256=dict(hashes, **{key: '0' * 64})), 'different width or feature values for ' + key),
+            (dict(views_sha256=dict(hashes, extra='0' * 64)), 'different set'),
+            (dict(views_sha256=None), 'incomplete feature record'),
+            (dict(groups_sha256='1' * 64), 'missing or different groups')):
+        path.write_text(json.dumps({**json.loads(start), **differences}))
+        arc.chromosome_inputs(cfg)
+        out = capsys.readouterr().out
+        assert expected in out and 'arrays match' not in out
+
+
 @pytest.mark.parametrize('field', ['train', 'heldout', 'labels', 'groups', 'inner_splits'])
 def test_split_check_names_each_difference_and_reports_missing_records(tmp_path, capsys, field):
     from experiments.papers import ledger
