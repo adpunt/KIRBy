@@ -1,11 +1,13 @@
 #!/bin/bash
-# One isolated CPU fit. Extract the original checked ARC package into a new directory.
+# Use the original checked ARC package for a private fit or a read-only preview.
 set -eo pipefail
 umask 077
 base=/data/stat-ecr/scat9264
 repo="$base/KIRBy"
 archive="$base/cropCheck.SjSMfekc/code.tgz"
 rev=$1
+mode=${2:-fit}
+[[ $# -le 2 && ( "$mode" == fit || "$mode" == preview ) ]] || { echo "Use fit or preview."; exit 1; }
 [[ "$rev" =~ ^[a-f0-9]{8,40}$ && -n ${SLURM_JOB_ID:-} && $(hostname -s) == arc-c* ]] ||
     { echo "Use an ARC interactive session with the checked revision."; exit 1; }
 state=$(squeue -h -j "$SLURM_JOB_ID" -o '%P %T' | xargs)
@@ -18,13 +20,18 @@ proof="$base/papers/crop_024a03b6_e000c114"
 mkdir -p "$proof"
 exec 9>"$proof/check.lock"
 flock -n 9 || { echo "The Crop check is already running. See $proof"; exit 1; }
-if [[ -s "$proof/passed" && -s "$proof/recovery" ]]; then
+if [[ "$mode" == preview ]]; then
+    prior="$proof/fit.8Mmwka5V"
+    [[ -s "$prior/review.json" && -s "$proof/passed" ]] &&
+        grep -Fqx "Private report $prior/report.log" "$proof/passed" ||
+        { echo "Check the saved result from ARC 14441923. No fit started."; exit 1; }
+elif [[ -s "$proof/passed" && -s "$proof/recovery" ]]; then
     cat "$proof/recovery"
     cat "$proof/passed"
     echo "Previous check. No fit started."
     exit 0
 fi
-work=$(mktemp -d "$proof/fit.XXXXXXXX")
+work=$(mktemp -d "$proof/$mode.XXXXXXXX")
 echo "Private Crop check $work"
 cd "$work"
 mkdir code tmp xdg mpl numba cache hf torch
@@ -53,6 +60,13 @@ export TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/xdg" MPLCONFIGDIR="$work/mpl" NU
 export KIRBY_CACHE_DIR="$work/cache" HF_HOME="$work/hf" TORCH_HOME="$work/torch"
 source code/memory.sh > memory.log || { cat memory.log; exit 1; }
 cat memory.log
+if [[ "$mode" == preview ]]; then
+    git --no-pager -C "$repo" show "$rev:PAPERS_LEDGER_REVIEW/crop_arc/first.py" > first.py
+    python3 -BuP first.py "$prior" > report.log 2>&1 ||
+        { tail -12 report.log; echo "Check $work/report.log"; exit 1; }
+    cat report.log
+    exit 0
+fi
 # The earlier two-tree comparison stays separate from the 200-tree check.
 prior="$base/cropCheck.SjSMfekc/retry.bzcOHFF6/results/test_archive_train_workers0/archive_train_recovery"
 if python3 -BuP check.py --recovery "$prior" > recovery.log 2>&1 && grep '^Crop recovery | ' recovery.log > recovery.txt; then

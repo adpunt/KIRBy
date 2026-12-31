@@ -91,3 +91,100 @@ python3() {
     assert 'Previous check. No fit started.' in result.stdout
     assert (tmp_path / 'recovery').exists() == (old_result == 'available')
     assert not (tmp_path / 'attempted').exists()
+
+
+@pytest.fixture
+def preview(monkeypatch):
+    import json
+
+    monkeypatch.syspath_prepend(str(HERE.parents[1]))
+    from PAPERS_LEDGER_REVIEW.crop_arc import first
+    sweep = SimpleNamespace(STEP='model_sweep', SMOKE='model_sweep_smoke', PREFIX='sweep:')
+    intake = SimpleNamespace(_read=lambda file: json.loads(file.read_text()))
+    pkg = SimpleNamespace(model_sweep=sweep, sweep_intake=intake)
+    monkeypatch.setitem(sys.modules, 'experiments.papers', pkg)
+    return first
+
+
+def test_only_checked_request_in_first_preview(preview, tmp_path):
+    import json
+
+    data = HERE / 'requests.json'
+    before = data.read_bytes()
+    full = json.loads(before)['ucr_crop']
+    first = preview.single_request(data)
+    assert list(first['views']) == ['v0'] and first['views']['v0']['name'] == 'raw'
+    name, = first['full_defaults']
+    assert list(first['cases']) == [name]
+    assert first['cases'][name] == {**full['cases'][name], 'additions': {'v0': None}}
+    assert first['cases'][name]['settings']['n_estimators'] == 200
+    assert first['cases'][name]['fit_limit_seconds'] == 10800
+    assert first['cases'][name]['partition'] == dict(fold=0, n_folds=5, split_seed=42)
+    assert len(full['views']) * len(full['cases']) == 660
+    assert data.read_bytes() == before
+    altered = tmp_path / 'requests.json'
+    altered.write_bytes(before.replace(b'10800', b'120', 1))
+    with pytest.raises(ValueError, match='Different'):
+        preview.single_request(altered)
+
+
+def test_preview_reports_actual_fit_counts_without_counting_other_work(preview, tmp_path, capsys):
+    import json
+
+    settings = tmp_path / 'RUN_SETTINGS.json'
+    plan = tmp_path / 'ledger.json'
+    cfg = dict(open=dict(model_sweep=False), model_sweep={})
+    doc = dict(kind='papers', rows={'other': dict(kind='dataset')})
+    settings.write_text(json.dumps(cfg))
+    plan.write_text(json.dumps(doc))
+    preview.live_counts(tmp_path)
+    assert 'ucr_crop | 0 planned' in capsys.readouterr().out
+    cfg['model_sweep']['ucr_crop'] = {}
+    settings.write_text(json.dumps(cfg))
+    with pytest.raises(ValueError, match='planned tasks differ'):
+        preview.live_counts(tmp_path)
+    work = dict(a=dict(status='pending'), b=dict(status='running'), c=dict(status='ok'),
+                d=dict(status='failed', rc=1), e=dict(status='failed', rc=124),
+                f=dict(status='failed', fit_limit_reached=True), g=dict(status='skipped'))
+    doc['rows']['sweep:ucr_crop'] = dict(kind='model_sweep', dataset='ucr_crop',
+                                         stages=[dict(name='model_sweep', units=work)])
+    plan.write_text(json.dumps(doc))
+    preview.live_counts(tmp_path)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ['December ledger | initial sweeps closed',
+                     'ucr_crop | 7 planned | 1 pending | 1 recorded running | 1 recorded complete | '
+                     '1 failed | 2 timed out | 1 skipped']
+    assert json.loads(plan.read_text()) == doc and json.loads(settings.read_text()) == cfg
+
+
+def test_moving_sweep_cannot_report_a_stale_count(preview, monkeypatch, capsys):
+    settings = dict(open=dict(model_sweep=False), model_sweep={})
+    changed = dict(open=dict(model_sweep=True), model_sweep={})
+    doc = dict(kind='papers', rows={})
+    reads = iter([settings, doc, changed, doc])
+    monkeypatch.setattr(preview, 'read_json', lambda _: next(reads))
+    with pytest.raises(ValueError, match='changed'):
+        preview.live_counts(HERE)
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize('status', [0, 1])
+def test_crop_preview_never_falls_through_to_a_fit(tmp_path, status):
+    block = (HERE / 'run.sh').read_text().split('cat memory.log\n', 1)[1]
+    stub = """
+set -eo pipefail
+work=$PWD
+mode=preview
+prior=previous
+git() { echo '# simulated preview'; }
+python3() {
+    echo "$*" >> calls
+    [[ "$2" == first.py && "$3" == previous ]] || return 9
+    return "$status"
+}
+"""
+    result = subprocess.run(['bash', '-c', stub + 'status=' + str(status) + '\n' + block],
+                            cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == status
+    assert (tmp_path / 'calls').read_text().splitlines() == ['-BuP first.py previous']
+    assert not (tmp_path / 'passed').exists()
