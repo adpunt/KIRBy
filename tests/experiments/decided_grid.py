@@ -323,6 +323,15 @@ def s08_budgets(budgets):
         _s08_budgets.reset(token)
 
 
+def _per_series_defaults(models):
+    if models == ['quant', 'fcn']:
+        return True
+    if not any(name.startswith('quant_') for name in models):
+        return False
+    from kirby.models.ts_defaults import DEFAULT_PER_SERIES_MODELS
+    return models == DEFAULT_PER_SERIES_MODELS
+
+
 def decided_search(dataset_name, tier='general') -> dict:
     """The decided grid for one dataset and one search, as a fresh dict.
 
@@ -339,6 +348,20 @@ def decided_search(dataset_name, tier='general') -> dict:
             f'{dataset_name!r} has no row in DECISIONS.md (Step 1). Its two '
             f'models and its cuts are undecided, so no search is run for it.')
     mode = search_space_mode()
+    # Per-series searches keep sequence importance methods in both tiers.
+    # Older saved grids named the temporary QUANT and FCN pair explicitly.
+    general = entry.get('general', {})
+    if kind == 'general' and _per_series_defaults(general.get('models', [])):
+        from kirby.models.ts_defaults import (
+            default_models_for, default_internal_evaluators_for)
+        speed = general['speed'] if mode == 'decided' else mode
+        grid = json.loads(json.dumps(general))
+        if mode != 'decided':
+            lists = full_space_lists(kind) if mode == 'full' else fast_space_lists(kind)
+            grid.update(lists, importance_methods=list(general['importance_methods']))
+        grid['models'] = default_models_for('per_series', speed)
+        grid['internal_evaluators'] = default_internal_evaluators_for('per_series', speed)
+        return grid
     if mode != 'decided':
         # Models from the record's general row; everything else from the code.
         models = list(entry['general']['models'])

@@ -1,36 +1,9 @@
-"""The placeholder default models for per-series and per-time-step input.
+"""Per-series F41 defaults and the provisional per-time-step pair.
 
-Brief section 6, her decisions:
-
-    "Placeholder defaults, kept in their own list so no vector run changes:
-    S = QUANT + FCN; T = LightGBM + LSTM."
-    "The same pair is the downstream models and the internal evaluators ('that
-    goes for internal and external evaluators')."
-    "Fast and full tiers for S and T both use the placeholder pair until her
-    framework experiments choose the real defaults. Allocation methods and view
-    counts keep the vector lists."
-
-So this module holds four model entries and six lists, and `DEFAULT_MODELS` in
-`find_best_hybrid.py` holds none of them. That separation is the point: a model
-entry carrying the tier 'fast' or 'full' inside `DEFAULT_MODELS` is fitted on
-every molecular dataset, because `_resolve_models` selects on the tier and
-nothing else. Nothing here can be reached by a vector run.
-
-Allocation methods and representation counts are NOT in this file. They keep
-the vector lists (`DEFAULT_ALLOCATION_METHODS`, `FAST_ALLOCATION_METHODS`,
-`DEFAULT_REP_COUNTS`, `FAST_REP_COUNTS`), as her decision says.
-
-The real defaults come from her framework experiments; until then this pair is
-what both tiers run, and `PLACEHOLDER_UNTIL` says so in one line a reader
-cannot miss.
-
-The per-time-step models carry two named inputs the dataset owns: `epochs`,
-which is per dataset in her words ("It's dataset sepcific - there is no rule"),
-and `label_horizon`, the label horizon in periods, which the walk-forward
-carve inside training needs and which has no default. `build_model` passes both
-through, so the search path gives them per dataset rather than this file
-guessing.
+The same names select downstream models and internal evaluators. Distinct
+F41 settings have distinct cache keys. Explicit quant and fcn remain available.
 """
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from ._es_split import INPUT_KIND_PER_SERIES, INPUT_KIND_PER_TIME_STEP
@@ -48,19 +21,8 @@ __all__ = [
     'is_ts_model', 'ts_model_input_kind',
 ]
 
-PLACEHOLDER_UNTIL = (
-    'Placeholder pair. The real per-series and per-time-step defaults come '
-    'from her framework experiments; until then the fast tier and the full '
-    'tier both run this pair.')
+PLACEHOLDER_UNTIL = 'Per-time-step defaults remain provisional.'
 
-
-# ── the four model entries ────────────────────────────────────────────────
-#
-# Each entry has the same three keys a `DEFAULT_MODELS` entry has -- a
-# classifier factory, a regressor factory and a tier -- so a caller can treat
-# the two dictionaries the same way. The tier is 'placeholder' and not 'fast'
-# or 'full', so the string cannot pass `AUTO_SELECTED_TIERS` even if an entry
-# reached the vector path by accident.
 
 def _quant_classifier(**settings):
     from .ts_quant import TSQuantClassifier
@@ -113,7 +75,7 @@ _PASSED_WHEN_TAKEN = ('epochs', 'label_horizon')
 def _kept(settings: Dict[str, Any], cls) -> Dict[str, Any]:
     """The settings handed to one model's constructor.
 
-    `build_model` offers the dataset's epochs and label horizon to all four
+    `build_model` offers the dataset's epochs and label horizon to all
     models, and two of them take neither; each of those two is dropped when
     this class does not take it, or when it is None. Every other setting is
     passed on untouched, so a misspelled name raises in the constructor instead
@@ -130,8 +92,46 @@ def _kept(settings: Dict[str, Any], cls) -> Dict[str, Any]:
     return out
 
 
+def _series_factory(kind, classification, fixed, *, epochs=None, label_horizon=None,
+                    **settings):
+    if kind == 'quant':
+        cls = _quant_classifier if classification else _quant_regressor
+    elif kind == 'forest':
+        from .ts_series import SeriesForestClassifier, SeriesForestRegressor
+        cls = SeriesForestClassifier if classification else SeriesForestRegressor
+    else:
+        from .ts_series import SeriesNetworkClassifier, SeriesNetworkRegressor
+        cls = SeriesNetworkClassifier if classification else SeriesNetworkRegressor
+        if epochs is not None:
+            settings['epochs'] = epochs
+    return cls(**{**fixed, **settings})
+
+
+def _series(kind, **fixed):
+    return dict(classifier=partial(_series_factory, kind, True, fixed),
+                regressor=partial(_series_factory, kind, False, fixed),
+                tier='per_series', input_kind=INPUT_KIND_PER_SERIES)
+
+
+# This name enters both the LSST fit key and the model's search cache.
+# Earlier fits replaced missing features using the other prediction samples.
+_TSFRESH_TRAINING = 'tsfresh_selected_training_range'
+
+
 PER_SERIES_MODELS: Dict[str, Dict[str, Any]] = {
-    # Her per-series pair, 02 line 215: "I recommend QUANT + FCN for S".
+    'quant_386': _series('quant', n_estimators=200, max_features=0.2,
+                         interval_depth=6, quantile_divisor=8),
+    'quant_383': _series('quant', n_estimators=200, max_features=0.2,
+                         interval_depth=6, quantile_divisor=4),
+    'gru_70': _series('network', architecture='gru', units=128, dropout=0.0,
+                      batch_size=128, epochs=100),
+    'gru_84': _series('network', architecture='gru', units=64, dropout=0.2,
+                      batch_size=128, epochs=250),
+    'quantiles_rf_620': _series('forest', transform='quant'),
+    'resnet_453': _series('network', architecture='resnet', batch_size=64, epochs=1500),
+    'tsfresh_selected_rf_622': _series('forest', transform=_TSFRESH_TRAINING),
+    'litetime_195': _series('network', architecture='lite', batch_size=64,
+                            members=5, epochs=1500),
     'quant': dict(classifier=_quant_classifier, regressor=_quant_regressor,
                   tier='placeholder', input_kind=INPUT_KIND_PER_SERIES),
     'fcn': dict(classifier=_fcn_classifier, regressor=_fcn_regressor,
@@ -166,11 +166,11 @@ MATCH_MAP_ADDITIONS: Dict[str, str] = {name: name for name in TS_MODELS}
 
 # ── the default lists ─────────────────────────────────────────────────────
 #
-# Her order, QUANT then FCN and LightGBM then LSTM. The fast list IS the full
-# list: "Fast and full tiers for S and T both use the placeholder pair".
-
-DEFAULT_PER_SERIES_MODELS: List[str] = ['quant', 'fcn']
-FAST_PER_SERIES_MODELS: List[str] = list(DEFAULT_PER_SERIES_MODELS)
+FAST_PER_SERIES_MODELS: List[str] = ['quant_386', 'gru_84', 'quantiles_rf_620']
+DEFAULT_PER_SERIES_MODELS: List[str] = [
+    *FAST_PER_SERIES_MODELS, 'resnet_453',
+    'tsfresh_selected_rf_622', 'litetime_195',
+]
 
 DEFAULT_PER_TIME_STEP_MODELS: List[str] = ['lightgbm_per_time_step', 'lstm']
 FAST_PER_TIME_STEP_MODELS: List[str] = list(DEFAULT_PER_TIME_STEP_MODELS)
@@ -180,11 +180,11 @@ FAST_PER_TIME_STEP_MODELS: List[str] = list(DEFAULT_PER_TIME_STEP_MODELS)
 DEFAULT_PER_SERIES_INTERNAL_EVALUATORS: List[str] = list(
     DEFAULT_PER_SERIES_MODELS)
 FAST_PER_SERIES_INTERNAL_EVALUATORS: List[str] = list(
-    DEFAULT_PER_SERIES_MODELS)
+    FAST_PER_SERIES_MODELS)
 DEFAULT_PER_TIME_STEP_INTERNAL_EVALUATORS: List[str] = list(
     DEFAULT_PER_TIME_STEP_MODELS)
 FAST_PER_TIME_STEP_INTERNAL_EVALUATORS: List[str] = list(
-    DEFAULT_PER_TIME_STEP_MODELS)
+    FAST_PER_TIME_STEP_MODELS)
 
 _MODELS_BY_KIND = {
     INPUT_KIND_PER_SERIES: (DEFAULT_PER_SERIES_MODELS,
@@ -213,24 +213,24 @@ def _one_of(table, input_kind: str, speed: str, what: str) -> List[str]:
 
 
 def default_models_for(input_kind: str, speed: str = 'full') -> List[str]:
-    """The downstream models for this kind of input. Both tiers: the pair."""
+    """The downstream models for this kind of input."""
     return _one_of(_MODELS_BY_KIND, input_kind, speed, 'Default models')
 
 
 def default_internal_evaluators_for(input_kind: str, speed: str = 'full'
                                     ) -> List[str]:
-    """The internal evaluators for this kind of input: the same pair."""
+    """The internal evaluators for this kind of input: the same list."""
     return _one_of(_EVALUATORS_BY_KIND, input_kind, speed,
                    'Default internal evaluators')
 
 
 def is_ts_model(name: str) -> bool:
-    """True for one of the four placeholder models."""
+    """True for a registered sequence model."""
     return name in TS_MODELS
 
 
 def ts_model_input_kind(name: str) -> str:
-    """Which kind of input a placeholder model is for."""
+    """Which kind of input a registered model is for."""
     return TS_MODELS[name]['input_kind']
 
 
@@ -238,7 +238,7 @@ def build_model(name: str, task_type: str = 'regression', *,
                 epochs: Optional[int] = None,
                 label_horizon: Optional[int] = None,
                 **settings):
-    """One placeholder model, built.
+    """Build a registered model.
 
     `epochs` and `label_horizon` belong to the dataset: epochs because her
     answer on the number is "It's dataset sepcific - there is no rule", and the

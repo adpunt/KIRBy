@@ -390,14 +390,15 @@ def test_the_lstm_predicts_one_sample_without_losing_its_shape():
 
 # ── the placeholder lists ─────────────────────────────────────────────────
 
-def test_the_placeholder_lists_are_her_pairs_and_the_tiers_agree():
-    """'S = QUANT + FCN; T = LightGBM + LSTM', and 'Fast and full tiers for S
-    and T both use the placeholder pair'."""
-    assert DEFAULT_PER_SERIES_MODELS == ['quant', 'fcn']
-    assert FAST_PER_SERIES_MODELS == DEFAULT_PER_SERIES_MODELS
+def test_sequence_defaults_by_tier():
+    assert FAST_PER_SERIES_MODELS == ['quant_386', 'gru_84', 'quantiles_rf_620']
+    assert DEFAULT_PER_SERIES_MODELS == [
+        'quant_386', 'gru_84', 'quantiles_rf_620', 'resnet_453',
+        'tsfresh_selected_rf_622', 'litetime_195']
+    assert default_models_for('per_series', 'fast') == FAST_PER_SERIES_MODELS
+    assert default_models_for('per_series', 'full') == DEFAULT_PER_SERIES_MODELS
     assert DEFAULT_PER_TIME_STEP_MODELS == ['lightgbm_per_time_step', 'lstm']
     assert FAST_PER_TIME_STEP_MODELS == DEFAULT_PER_TIME_STEP_MODELS
-    assert default_models_for('per_series', 'fast') == ['quant', 'fcn']
     assert default_models_for('per_time_step', 'full') == [
         'lightgbm_per_time_step', 'lstm']
 
