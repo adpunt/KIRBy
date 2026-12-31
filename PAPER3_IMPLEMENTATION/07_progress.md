@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · First Crop fit in the December ledger
+
+A2 and G in progress. [The proposed first request](../PAPERS_LEDGER_REVIEW/crop.md#adding-the-first-checked-crop-request) has a 10,800-second fit limit. A separate Mac ledger kept all 39 existing tasks, added one CPU fit and verified 1,046 of 1,439 validation predictions correct in 10.15 seconds. Running the command again read the one saved attempt. The [128 checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx344b.log) of the master list and December commands passed with simulated job reports. [Reader `7838b9f4`](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) checks the ordinary ARC fit before offering installation or a preview. The first ARC result on job 14441923 used the diagnostic fit. Verification of the ordinary fit on ARC remains pending. No production fit, experiment, retry or new job was released here. Paper 3 stays closed for the coefficient review.
+
 ## 31 December 2026 · ARC folds, first experiments and CPU checks
 
 A1, A2 and G in progress. [ARC at 00:52 UTC](../PAPERS_TONIGHT.md#arc-progress) recorded 75 complete Pruned searches out of 505 planned. All 71 previously checked originals passed. Two other originals on Caco-2 and both DDG additions on fold 0 still need score checks. Ten jobs were active. All 336 ready calculations matched waiting jobs by memory and time limit. Of 378 waiting jobs, 42 had no separate calculation yet.
