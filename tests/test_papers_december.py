@@ -482,6 +482,25 @@ def test_previous_revision_cannot_enable_c01_while_jobs_are_active(shell, monkey
     assert all('--apply' not in args for args in shell)
 
 
+def test_saved_scores_require_an_interactive_session_and_a_private_copy(shell, monkeypatch):
+    copies = []
+    folder = arc.RUN.parent / ('preview_' + arc.SCORES)
+    monkeypatch.setattr(arc, 'private_copy', lambda version: copies.append(version) or folder)
+    with pytest.raises(ValueError, match='interactive'):
+        arc.main(['scores'])
+    assert not copies and not shell
+    session(monkeypatch)
+    calls = []
+    monkeypatch.setattr(arc, 'run', lambda args, **opts: calls.append((args, opts)))
+    arc.main(['scores'])
+    assert copies == [arc.SCORES] and arc.SCORES not in arc.CHECKED_WORKERS
+    assert calls == [([*arc.PY, '-m', 'slurm_scripts.papers_saved_scores', '--run', str(arc.RUN)],
+                      dict(folder=folder, read_error=True))]
+    with pytest.raises(SystemExit):
+        arc.main(['scores', '0' * 20])
+    assert len(calls) == 1
+
+
 def test_crop_check_requires_a_separate_interactive_session(shell, monkeypatch):
     monkeypatch.setattr(arc, 'private_copy', lambda *_: pytest.fail('Login accessed a private checkout'))
     with pytest.raises(ValueError, match='cpus-per-task=4 --mem=16G'):

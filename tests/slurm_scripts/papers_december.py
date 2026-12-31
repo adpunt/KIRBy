@@ -31,6 +31,7 @@ CROP_RELEASE = '39c8a6f41d9eb6bef247cfd1b83608d13d9ca614'
 CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
 BEANS_CHECK = '4fbaa0cc11f26daad8a3b807b6e718618bbb3538'
 CROP_FIT = 'fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7'
+SCORES = 'd9026374b026644589336abf3257b665bbc06693'
 CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
 CROP_SESSION = 'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'
@@ -352,6 +353,8 @@ def recorded_progress(cfg):
         print('Pruned counts unavailable | check the saved plan and settings')
         return
     print(*lines, sep='\n')
+    print('To check saved scores and budget times in a free interactive session')
+    print(command('scores'))
 
 
 def interactive(session=SESSION):
@@ -641,6 +644,13 @@ def crop_advice(head, cfg):
     return False
 
 
+def check_scores():
+    """Verify each saved method in an isolated checkout with the reviewed local edits."""
+    interactive(CROP_SESSION)
+    folder = private_copy(SCORES)
+    run([*PY, '-m', 'slurm_scripts.papers_saved_scores', '--run', str(RUN)], folder=folder, read_error=True)
+
+
 def check_beans():
     """Check seven diagnostic fits. A live worker cannot claim the isolated keys."""
     interactive(CROP_SESSION)
@@ -748,7 +758,7 @@ def check_c01(head, token):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
-                   choices=['status', 'details', 'searches', 'queue', 'install', 'review',
+                   choices=['status', 'details', 'scores', 'searches', 'queue', 'install', 'review',
                             'retries', 'c04', 'c01-check', 'c01', 'groups',
                             'crop-status', 'crop-check', 'crop', 'crop-install', 'beans-check'])
     p.add_argument('id', nargs='?')
@@ -778,6 +788,8 @@ def main(argv=None):
         group_check(head, a.id)
     elif a.action == 'details':
         details()
+    elif a.action == 'scores':
+        check_scores()
     elif a.action == 'c01-check':
         check_c01(head, a.id)
     elif a.action == 'beans-check':
