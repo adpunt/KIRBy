@@ -21,6 +21,17 @@ The other 148 inner training splits and all 30 outer training sets already had a
 
 **31 December · input checks.** The [ARC reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) checks the original Pruned records on these two folds. The five checksums cover labels, chromosome groups, outer training indices, outer test indices and all ordered inner splits. The [Mac reproduction](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc31b.log) matched both local records. A match on ARC would confirm the search inputs only. It cannot establish that the alternative gives finite scores or that TATA failed.
 
+**31 December · scores for allocating features.** The [Mac check of all 19 representations](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc349b.log) used the ARC code at `1e8bd145` on the same 5,000 selected samples for each task as the earlier split check. The feature allocation used only the training samples in inner fold 3. The next part was the first with at least two chromosomes. No scores or labels went into choosing that part.
+
+| Task | Finite scores on the first part | Finite scores on the next part | Successful allocations on the first part | Successful allocations on the next part |
+|---|---:|---:|---:|---:|
+| H3K27me3 | 0 of 10 | 10 of 10 | 0 of 45 | 45 of 45 |
+| Promoter TATA | 0 of 9 | 9 of 9 | 0 of 36 | 36 of 36 |
+
+Each allocation divided ten features between two representations by performance weighting. The check used the saved feature arrays to compute the individual scores and then gave the scores and widths to the allocator for every pair. It took 11.47 seconds on H3K27me3 and 3.96 seconds on promoter TATA. It tested neither the full hybrid nor prediction accuracy. The earlier H3K27me3 cache recorded sequence order on a later load. The TATA cache recorded order when built.
+
+The [December reader](../PAPERS_ARC_NEXT.md#run-without-the-chat) now compares the saved feature widths, values and order as well as the splits. [Both local records](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/nc350c.log) matched. The ARC comparison and the choice about changing these two internal splits remain open. No other fold, search or live setting changed.
+
 ## Which Pruned scores are available before a fold finishes?
 
 **31 December, 00:52 UTC.** The [later scores](../PAPERS_TONIGHT.md#later-pruned-scores) add nine verified originals to the earlier 62. Caco-2 folds 0 and 1 and both DDG additions for fold 0 were recorded complete. Their score checks remain separate.
