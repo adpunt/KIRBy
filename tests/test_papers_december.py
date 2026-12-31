@@ -13,6 +13,77 @@ from test_papers_paper2_start import december  # noqa: F401
 from test_papers_retry_failed_searches import CHECK, KEY, TASK, example, matching_worker  # noqa: F401
 
 
+def _write_split(cfg, task, fold, **changes):
+    from experiments.papers import search_inputs
+    _, path = search_inputs._paths(cfg, task, 'pruned', fold)
+    case = dict(task=task, fold=fold, n_outer_folds=5, seed=42, inner_folds=5,
+                metric='mcc', **{k: cfg['searches']['pruned'][k] for k in ('space', 'pruning')})
+    case.update({k + '_sha256': v for k, v in arc.CHROMOSOMES[task, fold].items()})
+    case.update(changes)
+    path.parent.mkdir(exist_ok=True, parents=True)
+    path.write_text(json.dumps(case))
+    return path
+
+
+def test_status_reads_two_chromosome_checks_without_opening_another_worker(shell, capsys):
+    from experiments.papers import ledger
+
+    cfg = ledger.default_settings(arc.RUN / 'cache', None)
+    cfg['searches']['pruned']['augmentation'] = ['capped', 'uncapped']
+    settings = arc.RUN / 'RUN_SETTINGS.json'
+    settings.write_text(json.dumps(cfg))
+    a = _write_split(cfg, 'nt_H3K27me3', 1)
+    b = _write_split(cfg, 'nt_promoter_tata', 2)
+    before = [f.read_bytes() for f in (a, b, settings)]
+    arc.main(['status'])
+    out = capsys.readouterr().out
+    assert out.count('both sets of folds match the Mac') == 2
+    assert 'nt_H3K27me3 | original fold 1' in out and 'nt_promoter_tata | original fold 2' in out
+    assert [f.read_bytes() for f in (a, b, settings)] == before
+    assert len(shell) == 1 and '--status' in shell[0]
+
+
+@pytest.mark.parametrize('field', ['train', 'heldout', 'labels', 'groups', 'inner_splits'])
+def test_split_check_names_each_difference_and_reports_missing_records(tmp_path, capsys, field):
+    from experiments.papers import ledger
+
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    _write_split(cfg, 'nt_H3K27me3', 1, **{field + '_sha256': '0' * 64})
+    arc.chromosome_inputs(cfg)
+    out = capsys.readouterr().out
+    assert f'missing or different {field}' in out
+    assert 'nt_promoter_tata | original fold 2 | no saved input record' in out
+    assert 'match the Mac' not in out
+
+
+@pytest.mark.parametrize('change', [{'seed': 0}, {'inner_folds': 4}, {'n_outer_folds': 3},
+                                    {'augmentation': None}, {'fold': True}, {'metric': 'auc'}])
+def test_chromosomes_compare_only_the_original_search(tmp_path, capsys, change):
+    from experiments.papers import ledger
+
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    path = _write_split(cfg, 'nt_H3K27me3', 1)
+    path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    arc.chromosome_inputs(cfg)
+    assert 'different search settings' in capsys.readouterr().out
+
+
+def test_unreadable_chromosome_record_cannot_hide_the_other_result(tmp_path, capsys):
+    from experiments.papers import ledger
+
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    path = _write_split(cfg, 'nt_H3K27me3', 1)
+    other = _write_split(cfg, 'nt_promoter_tata', 2)
+    path.write_text(path.read_text().replace('{', '{"fold":4,', 1))
+    arc.chromosome_inputs(cfg)
+    out = capsys.readouterr().out
+    assert 'cannot verify saved input record' in out and out.count('match the Mac') == 1
+    path.rename(tmp_path / 'duplicate')
+    path.symlink_to(other)
+    arc.chromosome_inputs(cfg)
+    assert 'linked input record' in capsys.readouterr().out
+
+
 def extend(root):
     methods = ['capped', 'uncapped']
     token = enable_augmentation.change(root, methods)

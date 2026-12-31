@@ -155,6 +155,65 @@ def searches(token=None):
     print(command('queue'))
 
 
+# Checksums from the six archived sequence datasets using the December worker.
+# Compare sample membership only. No inference about the success of a fit.
+CHROMOSOMES = {
+    ('nt_H3K27me3', 1): dict(
+        labels='5fee6a3490049c5986c99bfd7288d361cd3c9738473e7de370e9e9a0b8af2315',
+        groups='07b60da2751218bde30761e267e4c63bcb83821c97a420c62acb4fe8c86ebad7',
+        train='30ca38617d4f55b634116a78e9004e915e98a36c9e57d47c940d3c20448f5966',
+        heldout='c385a8b828f2918a4c0a47b2ea85ead050cbc7c15c2354ba518faac01a54ef48',
+        inner_splits='d51fe039251bcc890df438660d76fad11a0d9ac0c121389f7d88e21ef0500a74'),
+    ('nt_promoter_tata', 2): dict(
+        labels='737b5a52ef8e5cf3bb4fe787dc0c4ab3753a75ba1ad26d4a468f805a2cc6ffec',
+        groups='25435f49e5d2203b6fb49828613548ea080332aa2661e2d162ef9117c6089608',
+        train='3796f559ebb1f7b480214cc4339e92c44d942e5591eac23192ff834c42955718',
+        heldout='c4ec182ec4c304e6cc4669ba87b9e993dbe0e142cc9499ab932501c53b2f2a13',
+        inner_splits='0fc3e7720e97bf0ed1b9b669d6bbdd5b109d244f393d8da1e634733c946cf28e'),
+}
+
+
+def _unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError('duplicate field')
+    return data
+
+
+def _split_check(path, task, fold, expected):
+    if any(p.is_symlink() for p in (path.parent.parent, path.parent, path)):
+        return 'linked input record'
+    if not path.exists():
+        return 'no saved input record'
+    if not path.is_file() or path.stat().st_size > 2 ** 20:
+        return 'unexpected input record'
+    record = json.loads(path.read_text(), object_pairs_hook=_unique_fields)
+    fields = dict(task=task, fold=fold, metric='mcc', n_outer_folds=5, seed=42, inner_folds=5,
+                  space='full', pruning='calibrated')
+    if not isinstance(record, dict) or 'augmentation' in record or any(
+            type(record.get(k)) is not type(v) or record[k] != v for k, v in fields.items()):
+        return 'different search settings'
+    changed = [name for name, value in expected.items() if record.get(name + '_sha256') != value]
+    if changed:
+        return 'missing or different ' + ', '.join(changed)
+    return 'labels, groups and both sets of folds match the Mac'
+
+
+def chromosome_inputs(cfg):
+    """Read the two original MCC input records without importing models on a login node."""
+    if not cfg.get('cache_dir'):
+        return
+    cache = Path(f"{cfg['cache_dir']}_pruned")
+    for (task, fold), expected in CHROMOSOMES.items():
+        # These two original searches use the ordinary MCC file name.
+        path = cache / 'papers_inputs' / f'{task}__ocv5f{fold}s42.json'
+        try:
+            result = _split_check(path, task, fold, expected) if cache.is_absolute() else 'check cache path'
+        except (OSError, ValueError, RecursionError):
+            result = 'cannot verify saved input record'
+        print(f'{task} | original fold {fold} | {result}')
+
+
 def interactive():
     env = os.environ
     if (env.get('SLURM_CLUSTER_NAME') != 'arc' or env.get('SLURM_JOB_PARTITION') != 'interactive'
@@ -432,6 +491,7 @@ def main(argv=None):
             except subprocess.CalledProcessError:
                 print('The detailed check stopped. To repeat it use', command('details'))
         cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
+        chromosome_inputs(cfg)
         print('To repeat this check at any time')
         print(command())
         if not cfg['searches']['pruned'].get('augmentation'):
