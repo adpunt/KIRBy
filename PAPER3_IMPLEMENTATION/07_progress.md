@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 31 December 2026 · RoBo6 comparisons in the initial sweep
+
+A2 and G in progress. [The shared checks](../PAPERS_LEDGER_REVIEW/inputs.md) verify the required additions on each training fold and keep published test results separate. [117 tests passed](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx345i.log) at `2cd2b6ae`. The [private audit, report and preview](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx345j.log) verified three local fits on the same 23 validation samples and kept all 39 existing tasks. The worker classified 9 correctly from 21 features, 9 from mean phase and 10 from their combination. These are diagnostic results. The corresponding ARC fits are unverified. The ordinary Crop check remains first. The pinned Crop worker, December ledger and queue are unchanged.
+
 ## 31 December 2026 · First Crop fit in the December ledger
 
 A2 and G in progress. [The proposed first request](../PAPERS_LEDGER_REVIEW/crop.md#adding-the-first-checked-crop-request) has a 10,800-second fit limit. A separate Mac ledger kept all 39 existing tasks, added one CPU fit and verified 1,046 of 1,439 validation predictions correct in 10.15 seconds. Running the command again read the one saved attempt. The [128 checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx344b.log) of the master list and December commands passed with simulated job reports. [Reader `7838b9f4`](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) checks the ordinary ARC fit before offering installation or a preview. The first ARC result on job 14441923 used the diagnostic fit. Verification of the ordinary fit on ARC remains pending. No production fit, experiment, retry or new job was released here. Paper 3 stays closed for the coefficient review.
