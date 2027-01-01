@@ -8,6 +8,10 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 ## Which tasks have enough Pruned results for Paper 2?
 
+**1 January · Paper 2 still appeared closed.** The [ARC summary](../PAPERS_TONIGHT.md#what-did-the-earlier-arc-reports-show) reported 3,587 closed calculations. On the unchanged December plan, the three steps offering ready work contain 39 builds, 505 Pruned searches and 55 pretraining comparisons. The other 3,587 calculations include all 877 Paper 2 entries.
+
+On a temporary copy of the plan I checked the counting rule from `papers_queue_9438890b11b8.pyz`. Marking one C02 result complete reduced the closed count to 3,586. Opening C04 alone reduced the count to 3,561. Neither matches the supplied summary. The [live preview](../PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) checks the switches directly.
+
 **31 December · four tasks passed all five folds.** AbAgym EGFR, CDR H3, CDR L3 and therapeutic humanness passed every Pruned method required on each fold. [The 25 complete folds](../PAPERS_TONIGHT.md#where-are-all-195-folds) also include four on AbAgym Ang2 and one on DDG combined. C02 needs all five on the same task. Five original searches meet the search requirement only where the plan requires no other method.
 
 **What can run early?** C01 uses individual views. C04 compares importance weighting on regression tasks. Both can use verified views before Pruned finishes. [The ARC checks](#what-has-arc-verified) were private. Opening C01 on a task uses every selected model. AbAgym EGFR includes a DNN. The CDR tasks and therapeutic humanness do not.

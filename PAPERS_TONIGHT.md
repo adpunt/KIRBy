@@ -84,7 +84,7 @@ Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9
 
 377 waiting jobs covered all 322 ready calculations, leaving 55 spare. Eleven workers were active. Eight had warnings. Work changed during the report.
 
-Use `--next status` for totals and warning counts.
+Use `--next status` for warning counts and `--next paper2` for Paper 2 eligibility.
 
 ### What did the earlier ARC reports show?
 
@@ -93,6 +93,10 @@ Use `--next status` for totals and warning counts.
 Of the 3,693 calculations unable to start, 3,587 were closed, 45 lacked views, 31 had other requirements, 29 were failed and one claim needed checking.
 
 **31 December, 20:33 UTC.** The 377 waiting jobs covered all 331 ready calculations, leaving 46 spare. Twelve workers were active. Of the ready calculations, 300 had no matching times.
+
+**Which five calculations finished?** The previous breakdown had 36 builds, 78 Pruned searches and 41 pretraining comparisons, totalling 155. If the plan and previous completions were unchanged, all five additional completions were Pruned searches. The [Paper 2 check](PAPERS_LEDGER_REVIEW/paper2.md#which-tasks-have-enough-pruned-results-for-paper-2) accounts for all 3,587 closed calculations.
+
+The 45 searches waiting for views require at least three unfinished builds because each build supplies at most 15 Pruned searches. The 14 ready pretraining comparisons account for all 55 alongside the 41 completed. Subtracting 36 builds and 41 comparisons from 160 leaves 83 Pruned searches. **Only 78 have individually verified scores.** The summary does not identify the tasks, folds or methods for the other five searches.
 
 **31 December · check begun at 20:33:42 UTC.** The 57 confirmed retries after time limits are already included. The shorter queue check reported four active calculations needing attention, three at risk of reaching the time limit. The separate progress report found five at risk as the estimates changed. The earlier warnings about job status on the six medium workers cleared. ADME HLM capped fold 0 had reached 668 of 3,360 pruning configurations with 23 h 31 min left.
 
