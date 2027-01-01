@@ -370,6 +370,8 @@ The ledger changed during the report. The totals describe the start of the check
 
 ### Where are all 195 folds?
 
+**1 January 2027, 16:36:19 UTC · DDG combined only.** ARC reported [seven failed first attempts](PAPERS_LEDGER_REVIEW/searches.md#ddg-combined-failed-attempts). Capped failed on folds 1–4 and uncapped on 1–3. The three new failures were both methods on fold 3 and capped on fold 4. The report covered failures only. Uncapped fold 4 and the overall queue counts remain unconfirmed for this reading.
+
 **31 December · check started at 20:33:42 UTC.** [Later scores](#later-pruned-scores) supplement the 29 December fold table. Every verified result now has a task name and fold number. Failed attempts can still be eligible for a retry.
 
 | Pruned method | Planned | Recorded complete | Verified | Awaiting checks | Failed | Unnamed |
@@ -380,7 +382,7 @@ The ledger changed during the report. The totals describe the start of the check
 
 **All required methods.** ARC verified every required method on 25 of 195 outer folds. AbAgym EGFR, CDR H3, CDR L3 and therapeutic humanness passed on all five folds. On DDG combined fold 0 the original SVM scored best across methods at 0.459054 inner Spearman. The capped DNN improved on the original DNN. [Scores and attempt times](PAPERS_LEDGER_REVIEW/searches.md#which-pruned-scores-are-available-before-a-fold-finishes).
 
-**Failures.** Of 30 failed searches, 16 were original antibody searches and one was [H3K27me3 fold 1](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches). Of the 13 failures with added features, nine matched the Ginkgo split error. The other four were both methods on DDG combined folds 1 and 2. All four returned non-finite predictive scores for added features. The cause is still being checked.
+**31 December failures.** Of 30 failed searches, 16 were original antibody searches and one was [H3K27me3 fold 1](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches). Of the 13 failures with added features, nine matched the Ginkgo split error. The other four were both methods on DDG combined folds 1 and 2. All four returned non-finite predictive scores for added features. The cause is still being checked.
 
 **29 December, 18:52:57 UTC · earlier Slurm check.** Of 195 original folds, 62 passed verification, 14 were active on different jobs, 88 were ready, 15 needed FLAb views and 16 needed a reviewed retry. The detailed table below predates the new interactive jobs.
 
