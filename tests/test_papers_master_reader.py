@@ -158,8 +158,7 @@ def test_later_scores_reject_duplicates_impossible_or_stale_results():
             (first, first + '\n' + first), (first, ''), ('| 2 | Original |', '| 0 | Original |'),
             ('2026-12-29 21:19:24 |', '2026-01-01 00:00:00 |'),
             ('| 17 | 0 |', '| 17 | 1 |'), ('| 17 | 0 |', '| 121 | 0 |'),
-            ('| 17 | 0 |', '| 17 | -1 |'), ('not reported | 42355.5', 'not reported | -1'),
-            ('ARC · report received 2026', 'ARC · 2026'),
+            ('| 17 | 0 |', '| 17 | -1 |'), ('42355.5 | rmse', '-1 | rmse'),
             ('53753.2 | rmse', '0 | rmse'), ('0.64289304 at 1000', 'NaN at 1000'),
             ('0.64289304 at 1000', '0.64289304 at 5000'),
             ('0.64289304 at 1000, rf 0.65597783 at 250', '0.64289304 at 1000'),
@@ -167,6 +166,18 @@ def test_later_scores_reject_duplicates_impossible_or_stale_results():
         assert left in source
         with pytest.raises(ValueError):
             master.later_scores(tasks, source.replace(left, right, 1), base)
+
+
+def test_caco2_finish_time_and_earlier_report_without_it():
+    tasks = master.read_tasks()
+    source = master.SUMMARY.read_text(encoding='utf-8')
+    base = master.read_folds(tasks, source)
+    finish = '| caco2 | 2 | Original | 2026-12-31 10:35:01 | 42355.5 |'
+    assert source.count(finish) == 1
+    earlier = source.replace(finish, finish.replace('2026-12-31 10:35:01', 'not reported'))
+    assert master.later_scores(tasks, earlier, base) == master.later_scores(tasks, source, base)
+    with pytest.raises(ValueError, match='caco2 fold 2'):
+        master.later_scores(tasks, earlier.replace('ARC · report received 2026', 'ARC · 2026'), base)
 
 
 def test_recent_wins_are_separate_from_timed_pairs(capsys):

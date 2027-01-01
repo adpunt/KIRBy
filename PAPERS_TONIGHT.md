@@ -181,7 +181,7 @@ The [proposed worker and the Mac code](PAPERS_LEDGER_REVIEW/results.md#can-the-i
 
 ARC · report received 2026-12-31 20:57 UTC
 
-Each line gives one finished attempt after the 29 December fold table. Times cover the last attempt only. Each model has its best inner validation score and requested feature count. Lower RMSE, higher MCC, higher AUROC or higher Spearman wins. Some finish times were absent from the report. A pending score cannot enter a comparison. Failed attempts appear separately below.
+Each line gives one finished attempt after the 29 December fold table. Times cover the last attempt only. Each model has its best inner validation score and requested feature count. Lower RMSE, higher MCC, higher AUROC or higher Spearman wins. The ARC `events.jsonl` record confirms the finish time for Caco-2 fold 2. A pending score cannot enter a comparison. Failed attempts appear separately below.
 
 | Task | Fold | Method | Finished UTC | Seconds | Metric | Score at requested features |
 |---|---:|---|---|---:|---|---|
@@ -198,8 +198,8 @@ Each line gives one finished attempt after the 29 December fold table. Times cov
 | caco2 | 0 | Original | 2026-12-30 22:01:41 | 3197.7 | rmse | dnn 0.28857781 at 2000, svm 0.29466878 at 1000 |
 | caco2 | 1 | Original | 2026-12-30 22:49:02 | 2838.7 | rmse | dnn 0.27907284 at 2000, svm 0.28984808 at 1000 |
 | ddg_combined | 0 | Capped | 2026-12-30 23:11:27 | 12344.7 | spearman | dnn 0.39020954 at 25, svm 0.45159044 at 500 |
-| caco2 | 2 | Original | not reported | 42355.5 | rmse | dnn 0.28074213 at 2000, svm 0.28717723 at 250 |
 | flab_binding_adams | 0 | Original | 2026-12-31 08:07:38 | 34128.1 | auc | lightgbm 0.92447807 at 1000, xgboost 0.92504697 at 500 |
+| caco2 | 2 | Original | 2026-12-31 10:35:01 | 42355.5 | rmse | dnn 0.28074213 at 2000, svm 0.28717723 at 250 |
 | flab_binding_adams | 1 | Original | 2026-12-31 20:21:48 | 44045.2 | auc | lightgbm 0.92487585 at 2000, xgboost 0.92430961 at 2000 |
 
 Other original searches with individual ARC reports since the earlier table follow. This is a partial list.
