@@ -23,11 +23,23 @@ Paper 3 waits for the coefficient review. Selecting larger C33 budgets for predi
 
 The [two chromosome checks](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) compare the stored labels, chromosome groups, folds and all 19 ordered feature arrays with the Mac. They cannot release a retry.
 
-**31 December, 20:33 UTC.** Twelve workers were active. The 377 waiting jobs covered all 331 ready calculations. Of these calculations, 300 lacked matching times. Keep all existing jobs. The earlier request for 248 jobs went through. Recheck after opening work or completing a build.
+**1 January 2027 · exact time omitted.** Eleven workers were active. The 377 waiting jobs covered all 322 ready calculations. Of these calculations, 288 lacked matching times. Keep all existing jobs. Work changed during the report. Recheck after opening work or completing a build.
 
 **30 December · last report before adding searches.** The 135 waiting jobs covered all 103 ready calculations. The 40 eligible timeout retries are included. Thirteen calculations were active. Slurm gave no start estimates. The report lacked measured times for 86 calculations. The 142 completions include three beyond the dated fold report. The queue report supplied no individual scores.
 
 **Short queue checks.** Use [counts](#check-the-queue-after-submission) to see demand, coverage and warnings. The reader keeps individual jobs off screen even if an older Slurm report lists every ID. `details` now gives the same short output. For the resources of the current shell, add `allocation` to the saved reader command. Outside an interactive session the check stops before asking Slurm.
+
+## Preview Paper 2 on ARC
+
+**ARC login · read only.** The [preview](PAPERS_LEDGER_REVIEW/paper2_arc.py) reads the current settings, then checks the same saved plan with Paper 2 open in memory. The master list prints the command with `--next paper2`.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show 0ee3470aaaa5:PAPERS_LEDGER_REVIEW/paper2_arc.py | /data/stat-cadd/scat9264/py311-kirby/bin/python3 -B -
+```
+
+**Eligible now** uses the saved settings. The preview counts tasks that could start before time and memory checks. A running entry is a ledger claim. The command does not consult Slurm or verify scores. A final warning appears if work changed while the command ran.
+
+When the same task offers C02 and C33 together, the ledger could assign the hybrid prediction before the larger budgets have been compared. [Check the task and folds first](PAPERS_LEDGER_REVIEW/paper2.md#which-tasks-have-enough-pruned-results-for-paper-2). Keep all ordinary workers.
 
 ## Check Crop, C01 and Pruned scores together
 

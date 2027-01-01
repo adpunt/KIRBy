@@ -3,7 +3,7 @@
 ARC on 29 December at 15:56 UTC. Individual fold records only. The later totals are separate.
 Saved plan                    31 December, 20:33 UTC · 78 of 505 Pruned searches recorded complete. 78 verified, 0 awaiting score checks.
 Score checks                  76 originals verified. All required methods verified on 25 of 195 folds.
-Queue                         12 active. 377 waiting jobs cover 331 ready calculations. No extra submission needed.
+Queue                         1 January · 11 active. 377 waiting jobs cover 322 ready calculations. Work changed during the check.
 Individual fold table         29 December at 15:56 UTC
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
@@ -26,7 +26,7 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 **31 December · keep the four Ginkgo pauses.** The [ARC check](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) matched the first nine Ginkgo failures with added features against the saved group splits. Four can retry automatically after resuming. Five need a reviewed retry. No retry was released. The 16 failed original antibody searches require a separate review.
 
-**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 31 December check found no shortage of jobs. All 331 ready calculations had a match in the latest report. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 1 January report matched all 322 ready calculations. Use the [Paper 2 preview](PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) for current eligibility. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
@@ -80,13 +80,19 @@ Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9
 
 ### Are enough jobs waiting?
 
-**31 December, 20:33 UTC.** Keep the current jobs.
+**1 January 2027 · reading time unavailable.** Keep the current jobs.
 
-377 waiting jobs covered all 331 ready calculations, leaving 46 spare. Twelve workers were active. Of the ready calculations, 300 had no matching times.
+377 waiting jobs covered all 322 ready calculations, leaving 55 spare. Eleven workers were active. Eight had warnings. Work changed during the report.
 
-Use `--next status` for the short ARC command.
+Use `--next status` for totals and warning counts.
 
 ### What did the earlier ARC reports show?
+
+**1 January 2027 · exact time omitted.** ARC recorded 160 of 4,186 calculations complete and 4,026 remaining. Eleven were active and 322 ready. The 322 comprised 306 Pruned searches, 14 pretraining searches and two builds. No Paper 2 calculation appeared in ready work. The summary did not name the active calculations. Of the 322 ready calculations, 288 had no matching times. The report changed during the check.
+
+Of the 3,693 calculations unable to start, 3,587 were closed, 45 lacked views, 31 had other requirements, 29 were failed and one claim needed checking.
+
+**31 December, 20:33 UTC.** The 377 waiting jobs covered all 331 ready calculations, leaving 46 spare. Twelve workers were active. Of the ready calculations, 300 had no matching times.
 
 **31 December · check begun at 20:33:42 UTC.** The 57 confirmed retries after time limits are already included. The shorter queue check reported four active calculations needing attention, three at risk of reaching the time limit. The separate progress report found five at risk as the estimates changed. The earlier warnings about job status on the six medium workers cleared. ADME HLM capped fold 0 had reached 668 of 3,360 pruning configurations with 23 h 31 min left.
 
@@ -370,7 +376,7 @@ The ledger changed during the report. The totals describe the start of the check
 
 ### Where are all 195 folds?
 
-**1 January 2027, 16:36:19 UTC · DDG combined only.** ARC reported [seven failed first attempts](PAPERS_LEDGER_REVIEW/searches.md#ddg-combined-failed-attempts). Capped failed on folds 1–4 and uncapped on 1–3. The three new failures were both methods on fold 3 and capped on fold 4. The report covered failures only. Uncapped fold 4 and the overall queue counts remain unconfirmed for this reading.
+**1 January 2027, 16:48:31 UTC · DDG combined only.** ARC counted [17,021 saved scores across seven failed first attempts](PAPERS_LEDGER_REVIEW/searches.md#ddg-combined-failed-attempts). Capped failed on folds 1–4 and uncapped on 1–3. Only capped fold 4 confirmed identical predictions. Uncapped fold 4 was marked running in the ledger. Reuse of the saved scores remains unverified.
 
 **31 December · check started at 20:33:42 UTC.** [Later scores](#later-pruned-scores) supplement the 29 December fold table. Every verified result now has a task name and fold number. Failed attempts can still be eligible for a retry.
 
@@ -639,6 +645,8 @@ The [28 December archive checks](PAPERS_LEDGER_REVIEW/inputs.md#per-series-work-
 
 ### Paper 2
 
+**1 January · [check eligibility on ARC](PAPERS_ARC_NEXT.md#preview-paper-2-on-arc).** [Four tasks](PAPERS_LEDGER_REVIEW/paper2.md#which-tasks-have-enough-pruned-results-for-paper-2) passed every required Pruned search on all five folds by 31 December. C01 and C04 can use the views directly. Before opening C02, check which datasets need C33 to supply larger budgets.
+
 **29 December · [C04 on the Mac](PAPERS_LEDGER_REVIEW/paper2.md#c04-before-the-hybrid-searches).** Two weighting methods on one hERG Ki fold took 35.37 seconds for the distance comparisons, down from 55.73. All nine predictions for each held-out molecule were unchanged. A retry kept the six completed calculations and ran only the remaining three. The ARC worker is unchanged.
 
 **Section 2.** For the first prediction table verify individual views and the selected hybrid on the same outer folds. Keep training scores, prediction scores and costs separate. Confirm how augmentation entered the winning blueprint. Include negative results. Resolve the [missing four comparisons](#which-results-are-missing) and [checks on every other result](PAPERS_LEDGER_REVIEW/results.md#paper-2). Preserve the decision against adding cross-model comparisons to C08. Check the analysis on real results before counting tables or figures as done.
@@ -734,7 +742,7 @@ The [AC checklist](PAPER3_IMPLEMENTATION/25_AC_completion.md) records the decisi
 - [x] **Check the four finishes since 05:37 UTC.** Mpro fold 1, Doyle plates fold 0, Factor Xa fold 0 and MDR1 fold 3 [passed at 12:11 UTC](#saved-results-on-arc).
 - [x] **Reconcile the 48 claims with Slurm.** At 04:27 UTC all 48 were eligible after timeouts. For subsequent starts, see [the latest counts](#are-enough-jobs-waiting).
 - [x] **Include every Pruned method.** All 505 searches are in the December plan. The first capped and uncapped results passed the score check on DDG combined fold 0.
-- [x] **Check waiting jobs after submission.** The [latest report](#are-enough-jobs-waiting) matched 331 ready calculations to 377 waiting jobs. Recheck as more work opens.
+- [x] **Check waiting jobs after submission.** The [latest report](#are-enough-jobs-waiting) matched 322 ready calculations to 377 waiting jobs. Recheck as more work opens.
 - [ ] **Check the similarity and distance coefficients across Paper 3.** Receive the Cliff settings review. Compare saved inputs and outputs before opening any affected calculation. Check C04 separately.
 - [x] **Compare the available budgets.** Account for [all 39 tasks](PAPERS_LEDGER_REVIEW/budgets.md) and add the budget review to Step 5. December timings cover 16 tasks.
 - [ ] **Check larger winners in prediction.** Compare on each task’s own training folds. Plan C33 with Pruned for each selected dataset. The [four recommendations](PAPERS_LEDGER_REVIEW/budgets.md#first-recommendations-for-the-39-current-tasks) would need six more comparisons, two each for Caco-2, LogD and hERG blocking. EGFR has all five. Review augmentation separately. Keep the exact 5,000 score and time open. Revisit the 23 tasks awaiting December timings.

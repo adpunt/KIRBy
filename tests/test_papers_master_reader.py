@@ -136,7 +136,7 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
     assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
     assert f'{complete} of {planned} Pruned searches recorded complete' in overview
     assert f'{verified} verified, {pending} awaiting score checks' in overview
-    assert '377 waiting jobs cover 331 ready' in overview
+    assert '377 waiting jobs cover 322 ready' in overview
     assert any(line.startswith('python3 -B ') and line.endswith(' --next')
                for line in overview.splitlines())
     assert master.main(['--folds', 'recorded']) == 0
@@ -212,8 +212,8 @@ def test_later_winners_show_the_time_of_the_attempt_only(action, capsys):
 def test_queue_topic_only_shows_latest_coverage(capsys):
     assert master.main(['--topic', 'queue']) == 0
     report = capsys.readouterr().out
-    assert '331 ready calculations' in report and '377 waiting jobs' in report
-    assert '46 spare' in report and '--next status' in report
+    assert '322 ready calculations' in report and '377 waiting jobs' in report
+    assert '55 spare' in report and '--next status' in report
     assert '248' not in report and '14441923' not in report
     assert len(report.splitlines()) <= 10
     assert max(map(len, report.splitlines())) <= 88
@@ -587,6 +587,17 @@ def test_advance_preview_uses_same_short_reader(monkeypatch, capsys):
     commands = [s for s in output.splitlines() if s.startswith('cd ')]
     assert commands == [master._arc_command('queue') + ' --ahead 39']
     assert not any(word in output for word in ('--preview-id', 'scancel', 'scontrol', 'sbatch', '--details'))
+
+
+def test_paper2_shows_the_checked_preview_only(tmp_path, monkeypatch, capsys):
+    assert master.main(['--next', 'paper2']) == 0
+    line, = capsys.readouterr().out.splitlines()
+    assert line.endswith('git --no-pager show 0ee3470aaaa5:PAPERS_LEDGER_REVIEW/paper2_arc.py | /data/stat-cadd/scat9264/py311-kirby/bin/python3 -B -')
+    page = tmp_path / 'guide.md'
+    page.write_text(master.ARC.read_text().replace(line, line + ' --apply'))
+    monkeypatch.setattr(master, 'ARC', page)
+    assert master.main(['--next', 'paper2']) == 1
+    assert not capsys.readouterr().out
 
 
 def test_status_uses_only_the_new_count_command(tmp_path, monkeypatch, capsys):

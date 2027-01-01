@@ -48,17 +48,22 @@ For each method with added features, 7 of 10 inner fits for the best settings us
 
 ### DDG combined failed attempts
 
-**1 January 2027, 16:36:19 UTC.** The [ARC progress report](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) identified seven failed first attempts. Four were already counted on 31 December. No saved score counts have been verified for these attempts.
+**1 January 2027, 16:48:31 UTC.** The [ARC progress report](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) counted 17,021 saved scores across seven failed first attempts. The score databases, associated files and recorded attempts remained unchanged during the check. Reuse on retry remains unverified.
 
-| Outer folds | Capped | Uncapped |
-|---|---|---|
-| 1 and 2 | Non-finite scores | Non-finite scores |
-| 3 | Failure cause unknown | Failure cause unknown |
-| 4 | Failure cause unknown | Status unknown |
+Saved scores by outer fold and method follow. The seven attempts hold 7,156 DNN, 9,636 SVM and 229 kNN scores.
 
-The report listed failures only. It cannot establish whether uncapped fold 4 started or finished. The three new failures still need their own error messages.
+| Outer fold | Capped | Uncapped |
+|---|---:|---:|
+| 1 | 3,132 | 3,060 |
+| 2 | 616 | 648 |
+| 3 | 3,248 | 3,177 |
+| 4 | 3,140 | Marked running in the ledger |
 
-For folds 1 and 2, the log search found no matching warnings about constant inputs, failed fits or non-finite predictions. The [worker on ARC](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/src/kirby/hybrid.py#L3261-L3279) can return a non-finite score after a fit or scoring exception. The [proposed worker](https://github.com/adpunt/KIRBy/blob/86bad4130e2e4ee9937630d6a002ff457b9d6699/src/kirby/hybrid.py#L4541-L4566) checks the predictions themselves. Identical finite predictions with varying validation labels would explain an undefined Spearman score. That explanation remains unverified for DDG.
+**Fold 4 capped.** All 69 kNN predictions were finite and identical. The 69 validation labels had 46 distinct values. Spearman correlation was undefined on inner fold 0. The search used five views, performance weighting, DeepLIFT, a budget of ten features and kNN as internal evaluator. Only this failure confirmed constant predictions.
+
+**Fold 3.** The capped comparison failed with nine added features on inner fold 1. The uncapped comparison failed with 40 additions on inner fold 2. Both scores were invalid. The cause remains unknown.
+
+For folds 1 and 2, the log search found no matching warnings about constant inputs, failed fits or non-finite predictions. The [worker on ARC](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/src/kirby/hybrid.py#L3261-L3279) can return a non-finite score after a fit or scoring exception. The [proposed worker](https://github.com/adpunt/KIRBy/blob/86bad4130e2e4ee9937630d6a002ff457b9d6699/src/kirby/hybrid.py#L4541-L4566) checks the predictions themselves. Identical finite predictions with varying validation labels would explain an undefined Spearman score. Constant predictions remain unverified for both methods on folds 1–3.
 
 **DDG combined, folds 1 and 2 · 31 December, 21:00 UTC.** Four attempts ended with non-finite scores when choosing how many features to add. All four scored the same validation labels successfully with zero additions. This rules out constant labels. The logs do not distinguish constant predictions from a fit or scoring error.
 

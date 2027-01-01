@@ -6,6 +6,16 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 [Outline](../PAPER_2_OUTLINE.md) · [ARC progress](../PAPERS_TONIGHT.md#arc-progress) · [Decisions still open](../PAPERS_LEDGER_QUESTIONS.md#additional-paper-2-requirements) · Local figure and table register (`tests/analysis/paper2_figure_and_table_register.md`)
 
+## Which tasks have enough Pruned results for Paper 2?
+
+**31 December · four tasks passed all five folds.** AbAgym EGFR, CDR H3, CDR L3 and therapeutic humanness passed every Pruned method required on each fold. [The 25 complete folds](../PAPERS_TONIGHT.md#where-are-all-195-folds) also include four on AbAgym Ang2 and one on DDG combined. C02 needs all five on the same task. Five original searches meet the search requirement only where the plan requires no other method.
+
+**What can run early?** C01 uses individual views. C04 compares importance weighting on regression tasks. Both can use verified views before Pruned finishes. [The ARC checks](#what-has-arc-verified) were private. Opening C01 on a task uses every selected model. AbAgym EGFR includes a DNN. The CDR tasks and therapeutic humanness do not.
+
+**1 January · local check of the [ARC code](https://github.com/adpunt/KIRBy/blob/1e8bd14559717c4e88b7d63679e9d6ff23ed1131/tests/experiments/papers/ledger.py#L824-L861).** On a temporary ledger with artificial scores, the worker offered C02 and C33 together on all four tasks. The same preview offered C06, C08, C11, C18, C19, C22, C23, C24 and S03 on each. Eligibility alone cannot establish whether a fit will pass or which settings are agreed. [The live preview](../PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) reads the current plan without opening work.
+
+**C33 before prediction.** At `1e8bd145` C02 can finish before C33. For any dataset where the larger budgets can win, [select C33 before prediction](../PAPERS_ARC_NEXT.md#after-a-dataset-decision) on the updated worker. CDR H3, CDR L3 and AbAgym EGFR have five C33 folds planned. Therapeutic humanness has three. Using C33 for all five predictions on therapeutic humanness would also need folds 3 and 4. No dataset was selected by the preview.
+
 ## Which C01 tasks can start before the DNN choice?
 
 **30 December · 13 of 39 tasks.** C01 fits each selected downstream model to each view separately. [The worker](../tests/experiments/papers/early_experiments.py) checks the full list of models for each task. The other 26 tasks include a DNN and wait for the early stopping choice.
