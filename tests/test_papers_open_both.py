@@ -1,5 +1,6 @@
 """Exercise the combined Paper 2 opening with the saved December settings."""
 from contextlib import redirect_stdout
+from io import StringIO
 import json
 
 import pytest
@@ -23,7 +24,48 @@ def december(current):
     return current
 
 
-def test_both_examples_match_after_the_extra_searches_and_pauses(checked, preview, monkeypatch, capsys):
+def _outage(live, monkeypatch):
+    """Make the queue report from actual ledger entries and simulated Slurm accounting."""
+    claims = [('adme_hlm', 'search_f0__uncapped', 1),
+              ('adme_mdr1', 'search_f2__capped', 2),
+              ('adme_rlm', 'search_f2__capped', 2),
+              ('herg_ki', 'search_f1__uncapped', 1),
+              ('chembl_qsar_mpro', 'search_f1__capped', 1),
+              ('chembl_qsar_fxa', 'search_f2__uncapped', 1)]
+    with live.locked():
+        for index, (task, key, attempt) in enumerate(claims):
+            step = live.stage_of(live.row(task), 'search_pruned')
+            unit = step['units'][key]
+            assert unit['status'] == 'pending'
+            step['status'] = 'running'
+            unit.update(status='running', job=f'arc:{900 + index}:arc-c1:11', attempts=attempt,
+                        started='2027-01-02T18:30:00', heartbeat='2027-01-02T19:14:00')
+
+    def records(cluster, ids, *, accounting=False):
+        assert cluster == 'arc' and set(ids) == {str(i) for i in range(900, 906)}
+        if not accounting:
+            return {}
+        return {job: {('FAILED', 'interactive', '2027-01-02T18:16:00', '2027-01-02T19:18:00')}
+                for job in ids}
+
+    monkeypatch.setattr(first.job_status, '_read', records)
+    checked = list(first.job_status._checked_claims(live.state))
+    assert len(checked) == 6 and all(item[5] == 'other final' for item in checked)
+    assert not list(first.job_status.timeout_retries(live.state, checked=checked))
+    settings = live.settings()
+    view = first.report._preview(live, settings, set())
+    candidates = list(first.queue.papers_candidates(view, settings, []))
+    with redirect_stdout(StringIO()) as output:
+        first.worker_queue.summary(view, [], checked, candidates)
+    report = output.getvalue()
+    assert '6 other claims to check' in report and 'other final 6' in report
+    assert arc.idle(report)
+    return report
+
+
+@pytest.mark.parametrize('outage', [False, True])
+def test_both_examples_match_after_the_extra_searches_and_pauses(
+        checked, preview, monkeypatch, capsys, outage):
     """Use the C04 evidence from before augmentation, and C01 from afterwards."""
     live = checked.live
     root = live.root
@@ -46,13 +88,23 @@ def test_both_examples_match_after_the_extra_searches_and_pauses(checked, previe
         return earlier(self, path, name, step, key)
 
     monkeypatch.setattr(ledger.PapersLedger, 'read_result', read)
+    status = _outage(live, monkeypatch) if outage else ''
     before = live.settings()
     record = live.path.read_bytes()
     monkeypatch.setattr(arc, 'RUN', root)
     monkeypatch.setattr(arc, '_paper2_session', lambda: 13400)
-    monkeypatch.setattr(arc, 'revision', lambda: arc.CROP_CHECK)
-    monkeypatch.setattr(arc, 'queue_counts', lambda head: (
-        'Now | 64G | 355 calculations | 377 waiting ARC jobs | 355 matched | 0 uncovered | '
+    installed = [arc.OLD if outage else arc.CROP_CHECK]
+    monkeypatch.setattr(arc, 'revision', lambda: installed[0])
+
+    def install(head, *, target):
+        assert outage and head == arc.OLD and target == arc.CROP_CHECK
+        first.report._check_worker_update(root)
+        assert live.path.read_bytes() == record and live.settings() == before
+        installed[0] = target
+
+    monkeypatch.setattr(arc, 'install', install)
+    monkeypatch.setattr(arc, 'queue_counts', lambda head, *, quiet=False: status if head == arc.OLD else (
+        'Now | 64G | 354 calculations | 377 waiting ARC jobs | 354 matched | 0 uncovered | '
         '340 without measured times'))
     monkeypatch.setattr(first.papers_install, 'protect_worker', lambda repo: None)
 
@@ -73,6 +125,11 @@ def test_both_examples_match_after_the_extra_searches_and_pauses(checked, previe
     assert before == {k: v for k, v in after.items() if k != 'early_experiments'}
     assert set(after['paused_search_tasks']) == set(paused)
     assert live.path.read_bytes() == record
+    if outage:
+        settings = root / ledger.SETTINGS_NAME
+        opened = settings.read_bytes()
+        arc.main(['open-paper2', '--wait'])
+        assert settings.read_bytes() == opened and live.path.read_bytes() == record
     ready = []
     for name in plan.PAPER2_DATASETS:
         item = live.row(name)
