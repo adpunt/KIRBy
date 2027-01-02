@@ -1290,7 +1290,7 @@ def test_rehearse_groups_without_touching_active_worker(shell, monkeypatch, caps
             assert 'folder' not in kw
             return f'Remaining | {active} confirmed active | 381 ready | 3021 cannot start now\n'
         assert 'tests/experiments/papers/augmentation_groups.py' in args
-        assert kw.get('folder') == private
+        assert kw.get('group_reader') and kw.get('folder') == private
         return PREVIEW
 
     monkeypatch.setattr(arc, 'run', read)
@@ -1388,6 +1388,53 @@ def test_never_suggest_resuming_unexplained_failures(shell, monkeypatch, capsys,
     assert not any('--apply' in args for args in shell)
 
 
+@pytest.mark.parametrize('apply', [False, True])
+def test_group_reader_uses_the_reviewed_auroc_name_with_installed_imports(
+        shell, monkeypatch, capsys, apply):
+    def source(*args):
+        assert args == ('show', 'df15d140a823f0ef0cddc42355750e716cafce20:'
+                        'tests/experiments/papers/augmentation_groups.py')
+        return "assert __package__ == 'experiments.papers'"
+
+    def process(call, **kw):
+        assert call[:2] == ['bash', '-c'] and 'PYTHONPATH="$PWD/src:$PWD/tests"' in call[2]
+        assert call[3:] == ['papers', *arc.PY, '-', '--run', str(arc.RUN), *extra]
+        assert kw['cwd'] == directory and kw['text'] and kw['capture_output']
+        assert kw['input'].endswith("assert __package__ == 'experiments.papers'\n")
+        assert kw['input'].startswith("__package__ = 'experiments.papers'\n")
+        return subprocess.CompletedProcess(call, 0, GROUP_CHECK, 'arc:123456\n' * 1000)
+
+    directory = arc.REPO if apply else arc.RUN.parent / 'private'
+    extra = ['--apply', GROUP_TOKEN] if apply else []
+    monkeypatch.setattr(arc, 'git', source)
+    monkeypatch.setattr(subprocess, 'run', process)
+    args = [*arc.PY, 'tests/experiments/papers/augmentation_groups.py', '--run', str(arc.RUN), *extra]
+    assert _RUN(args, capture=True, silent=True, folder=directory, read_error=True,
+                group_reader=True) == GROUP_CHECK
+    assert capsys.readouterr() == ('', '')
+
+
+def test_group_reader_bounds_errors_and_rejects_other_commands(shell, monkeypatch, capsys):
+    args = [*arc.PY, 'tests/experiments/papers/augmentation_groups.py', '--run', str(arc.RUN)]
+    for other in (args[:-1], [*args, '--apply'], [*args, '--apply', 'bad'],
+                  [*args, '--apply', GROUP_TOKEN, '--more'], [*arc.PY, 'worker.py', *args[3:]]):
+        with pytest.raises(ValueError, match='group review command'):
+            arc._group_input(other)
+    with pytest.raises(ValueError, match='private report'):
+        _RUN(args, group_reader=True)
+    def failure(call, **kw):
+        return subprocess.CompletedProcess(call, 2, 'arc:12345\n' * 1200, 'check failed')
+    monkeypatch.setattr(subprocess, 'run', failure)
+    with pytest.raises(subprocess.CalledProcessError):
+        _RUN(args, capture=True, silent=True, folder=arc.REPO, read_error=True, group_reader=True)
+    out, err = capsys.readouterr()
+    assert not out and len(err.splitlines()) == 1 and 'arc:12345' not in err
+    report, = arc.RUN.parent.glob('groups_*.log')
+    assert str(report) in err
+    text = report.read_text()
+    assert text.count('arc:12345') == 1200 and text.endswith('check failed')
+
+
 def test_group_check_refuses_login_or_wrong_id(shell, monkeypatch):
     with pytest.raises(ValueError, match='interactive'):
         arc.main(['groups'])
@@ -1408,7 +1455,7 @@ def test_installed_group_review_has_its_own_id_and_resume_names(shell, monkeypat
         if '--verify' in args:
             assert args[-2:] == [arc.WORKER, str(arc.RUN)]
             return 'Checked worker\n'
-        assert kw.get('folder') == arc.REPO and '--check' not in args
+        assert kw.get('group_reader') and kw.get('folder') == arc.REPO and '--check' not in args
         if '--apply' in args:
             assert args[-1] == GROUP_TOKEN
             return GROUP_CHECK + 'Approved one retry for each of 1 failed augmentation searches.\n'

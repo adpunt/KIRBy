@@ -34,6 +34,7 @@ CROP_STATUS = '4d274f9dbb48ca1d067f68a5b79558956af5bcf5'
 BEANS_CHECK = '4fbaa0cc11f26daad8a3b807b6e718618bbb3538'
 CROP_FIT = 'fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7'
 SCORES = '4f5283f3b85f864a40f38e30d1a97b9ca934b87c'
+GROUP_READER = 'df15d140a823f0ef0cddc42355750e716cafce20'
 CHECKED_WORKERS = (WORKER, CROP_CHECK)
 CROP_FILES = Path('PAPERS_LEDGER_REVIEW/crop_arc')
 CROP_SESSION = 'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'
@@ -66,12 +67,38 @@ def revision():
     return head
 
 
-def run(args, *, capture=False, silent=False, folder=None, read_error=False, log=None):
+def _group_input(args):
+    """Read the exact group check without replacing files used by running workers."""
+    path = str(PAPERS / 'augmentation_groups.py')
+    if args[:5] != [*PY, path, '--run', str(RUN)] or (args[5:] and
+            (len(args) != 7 or args[5] != '--apply' or not re.fullmatch('[0-9a-f]{20}', args[6]))):
+        raise ValueError('Check the group review command.')
+    # Use the verified worker imports in PYTHONPATH. The check arrives on
+    # standard input, so there is no script directory to add to sys.path.
+    source = git('show', f'{GROUP_READER}:{path}')
+    return [*PY, '-', *args[3:]], "__package__ = 'experiments.papers'\n" + source + '\n'
+
+
+def run(args, *, capture=False, silent=False, folder=None, read_error=False, log=None,
+        group_reader=False):
     """Use the same environment as the workers. Never evaluate pasted output."""
     setup = ('export KIRBY_SKIP_INSTALLS=1\n'
              'source ./setup.sh >&2 || exit 1\n'
              'export PYTHONPATH="$PWD/src:$PWD/tests"\n'
              'exec "$@"')
+    if group_reader:
+        if not (capture and silent and read_error and folder and log is None):
+            raise ValueError('Use a private report for the group check.')
+        command_line, source = _group_input(args)
+        result = subprocess.run(['bash', '-c', setup, 'papers', *command_line],
+                                cwd=folder, input=source, text=True, capture_output=True)
+        if result.returncode:
+            with tempfile.NamedTemporaryFile(mode='w', prefix='groups_', suffix='.log',
+                                             dir=RUN.parent, delete=False) as report:
+                report.write(result.stdout + '\n' + result.stderr)
+            print(f'Group check stopped. Full report | {report.name}', file=sys.stderr)
+            result.check_returncode()
+        return result.stdout
     if log is not None:
         return subprocess.run(['bash', '-c', setup, 'papers', *args], cwd=folder or REPO,
                               stderr=subprocess.STDOUT, stdout=log, check=True)
@@ -637,7 +664,8 @@ def group_check(head, token=None):
     if token:
         args += ['--apply', token]
     try:
-        output = run(args, capture=True, silent=True, folder=folder, read_error=True)
+        output = run(args, capture=True, silent=True, folder=folder, read_error=True,
+                     group_reader=True)
     except subprocess.CalledProcessError:
         if not token:
             queue_counts(head)
