@@ -25,6 +25,52 @@ def _eligible(reader):
     return result
 
 
+def progress(root):
+    """Count the actual work offered by the saved settings, without opening a paper in memory."""
+    from experiments.papers import audit, early_experiments, search_start
+
+    current = audit.Snapshot(root)
+    settings = current.settings()
+    saved = current.load()
+    live = search_start.preview_reader(current, settings)
+    individual = early_experiments.chosen(settings, 'paper2')
+    c33 = settings.get('c33_before_prediction') or {}
+    all_open = settings['open']['paper2']
+    opened = 'open' if all_open else 'partly open' if individual or c33 else 'closed'
+    tasks = settings.get('early_experiments', {}).get('c01_tasks', {})
+    available = _eligible(live)
+    counts = defaultdict(Counter)
+    totals = Counter()
+    for entry in saved['rows'].values():
+        step = live.stage_of(entry, 'paper2')
+        if step:
+            for key, unit in step['units'].items():
+                counts[key][unit['status']] += 1
+                totals[unit['status']] += 1
+
+    def summary(label, count, ready):
+        return (f"{label} | {ready} eligible | {count['running']} marked running | "
+                f"{count['ok']} recorded complete | {count['failed']} failed")
+
+    lines = [summary(f'Paper 2 {opened}', totals, sum(map(len, available.values())))]
+    for key in ('c01', 'c04', 'c02', 'c33'):
+        if key == 'c01' and tasks:
+            scope = f'open on {len(tasks)} tasks without a DNN'
+        elif key == 'c33' and c33 and not all_open:
+            scope = f'open on {len(c33)} tasks'
+        elif all_open or key in individual:
+            scope = 'open for regression' if key == 'c04' else 'open'
+        else:
+            scope = 'closed'
+        lines.append(summary(f'{key.upper()} {scope}', counts[key], len(available[key])))
+    if current.settings() != settings:
+        raise ValueError('Paper 2 settings changed. Check again.')
+    if current.load() != saved:
+        lines.append('Work changed during the check. Counts describe the initial reading.')
+    lines.append('Ledger only. Eligibility precedes time and memory checks. Slurm and scores unchecked.')
+    return lines
+
+
 def report(root):
     from experiments.decided_grid import decided_models
     from experiments.papers import audit, early_experiments, main_augmentation, paper_start, plan, search_start
@@ -87,15 +133,15 @@ def report(root):
 
 
 def main():
-    if len(sys.argv) != 1:
-        sys.exit('Paper 2 preview accepts no options.')
+    if sys.argv[1:] not in ([], ['--progress']):
+        sys.exit('Paper 2 preview accepts no options. Use --progress alone for saved settings.')
     tests = str(Path.cwd() / 'tests')
     if tests not in sys.path:
         sys.path.insert(0, tests)
     # Keep incidental diagnostics and lists of workers out of the terminal.
     try:
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            lines = report(RUN)
+            lines = progress(RUN) if sys.argv[1:] else report(RUN)
     except (OSError, ImportError, ValueError, KeyError, RuntimeError, TypeError, SystemExit) as exc:
         reason = ' '.join(str(exc).split())[:125]
         sys.exit(f'Paper 2 preview stopped | {type(exc).__name__} | {reason}')

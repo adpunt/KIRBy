@@ -94,6 +94,32 @@ def test_individual_opening_and_running_claim_are_separate(run, preview):
     assert 'private-worker' not in text
 
 
+def test_progress_counts_the_enabled_work_only(run, preview, monkeypatch, capsys):
+    _ready_views(run, ['herg_ki', 'cdr_flexibility_l3'])
+    cfg = run.settings()
+    settings = run.root / ledger.SETTINGS_NAME
+    assert preview.progress(run.root)[0].startswith('Paper 2 closed | 0 eligible')
+    cfg['early_experiments'] = {'paper2': ['c04']}
+    settings.write_text(json.dumps(cfg))
+    before = settings.read_bytes(), run.path.read_bytes()
+    monkeypatch.setattr(preview, 'RUN', run.root)
+    monkeypatch.setattr(sys, 'argv', ['-', '--progress'])
+    preview.main()
+    output = capsys.readouterr().out
+    assert 'Paper 2 partly open | 1 eligible' in output
+    assert 'C01 closed | 0 eligible' in output and 'C04 open for regression | 1 eligible' in output
+    assert 'C02 closed' in output and 'C33 closed' in output
+    assert 'Preview by task' not in output
+    assert before == (settings.read_bytes(), run.path.read_bytes())
+    with run.locked():
+        step = run.stage_of(run.row('herg_ki'), 'paper2')
+        step['units']['c04'].update(status='running', job='private-worker', attempts=1)
+    lines = preview.progress(run.root)
+    assert len(lines) == 6
+    assert 'C04 open for regression | 0 eligible | 1 marked running' in lines[2]
+    assert 'private-worker' not in ''.join(lines)
+
+
 def test_incomplete_inputs_do_not_release_c02(run, preview):
     _ready_views(run, ['cdr_flexibility_h3'])
     with run.locked():
