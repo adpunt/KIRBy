@@ -10,9 +10,11 @@ For each selected task, schedule C33 with Pruned. The order within a task matter
 
 ### First recommendations for the 39 current tasks
 
+**2 January.** Among the 80 verified original folds on 20 tasks, [2,000 features won 25 outright](../PAPERS_TONIGHT.md#later-pruned-scores) and tied once. Caco-2 fold 3 supplied the additional win since 31 December. The other three new originals favoured 100, 500 or 1,000 features. The 62 folds with matched times remain a separate comparison.
+
 **31 December.** The [individual scores](../PAPERS_TONIGHT.md#later-pruned-scores) identify all 76 verified original folds on 20 tasks. A request for 2,000 features won outright on 24 and tied on one. The six additional wins since the paired timing check came from Factor Xa fold 1, Mpro fold 3, Caco-2 folds 0–2 and FLAb Adams binding fold 1. Paired times still cover 62 folds on 16 tasks. A whole attempt time cannot measure the cost of a single budget.
 
-[October](c33_choices.tsv) measured larger requests on 13 tasks. Eight also have individual December Pruned scores, giving 25 tasks with at least one source and 14 still missing both. I recommend four for review. LogD, hERG blocking and EGFR had larger wins on a majority of October folds. Caco-2 had two larger wins, and its DNN now wins at the December limit on all three reported folds.
+[October](c33_choices.tsv) measured larger requests on 13 tasks. Eight also have individual December Pruned scores, giving 25 tasks with at least one source and 14 still missing both. I recommend four for review. LogD, hERG blocking and EGFR had larger wins on a majority of October folds. Caco-2 had two larger wins, and its DNN won at the December limit on four of five original folds.
 
 The October comparison has 61 usable folds. Count a win only when the larger request beat every request up to 2,000 on that fold.
 
@@ -35,7 +37,7 @@ Both exceptions came from EGFR. Fold 1 improved from Spearman 0.4442 at 100 to 0
 - **LogD.** The DNN won at requests of 8,044, 4,022, 5,028 and 3,016 on folds 0, 1, 3 and 4. It used 2,904–4,394 features. Inner RMSE fell by 0.0002–0.0052 on those folds. The October comparison took 30 h 56 min.
 - **hERG blocking.** LightGBM won at requests of 7,640, 6,112 and 3,056 on folds 0, 1 and 2. It used 3,022–4,931 features and gained 0.0007–0.0016 AUROC. One further fold tied. The comparison took 21 h 44 min.
 - **AbAgym EGFR.** The SVM won at 4,000 on fold 0 and 8,000 on folds 1 and 4. It gained 0.0009–0.0158 Spearman. The comparison took 3 h 49 min.
-- **Caco-2.** The October DNN requested 8,000 and used 7,672 and 7,507 features on folds 1 and 2. Inner RMSE fell from 0.2829 to 0.2811 and from 0.2810 to 0.2804. The whole comparison took 17 h 1 min. December inner RMSE at 2,000 was 0.288578, 0.279073 and 0.280742 on folds 0–2. Those attempts took 3,197.7, 2,838.7 and 42,355.5 seconds. Use the current training folds for a fresh comparison before prediction.
+- **Caco-2.** The October DNN requested 8,000 and used 7,672 and 7,507 features on folds 1 and 2. Inner RMSE fell from 0.2829 to 0.2811 and from 0.2810 to 0.2804. The whole comparison took 17 h 1 min. For the five December originals, the DNN won at 2,000 on folds 0–3 with inner RMSE 0.288578, 0.279073, 0.280742 and 0.272718. On fold 4 the DNN won at 1,000 with inner RMSE 0.281481. The successful attempts took 3,197.7, 2,838.7, 42,355.5, 41,749.9 and 41,166.8 seconds in fold order. These times cover all budgets on each attempt and exclude prior timeouts. Use the current training folds for a fresh comparison before prediction.
 
 October scores were printed to four decimals. An EGFR request for 4,000 used only 1,911 features. Count the budget separately from the features used. October HTC times include the earlier comparison at every budget. December ARC costs above 2,000 remain unmeasured. hERG Ki had one larger win. The other eight October tasks had none.
 

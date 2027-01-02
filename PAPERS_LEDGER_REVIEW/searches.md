@@ -48,6 +48,16 @@ For each method with added features, 7 of 10 inner fits for the best settings us
 
 ### DDG combined failed attempts
 
+**2 January · two repeated errors.** The uncapped DNN on fold 2 reached the same invalid comparison with ten added features in 117.5 seconds. The capped kNN on fold 1 reached the same invalid comparison with nine additions in 439.9 seconds. The second worker ran on `arc-login01` without an allocation. Run workers only in a job on a compute node. The error messages do not identify the cause, and neither log measures how many scores the worker reused.
+
+**Private check if needed.** [Repeat only the failed comparisons](ddg_arc.py) inside a free ARC interactive allocation with at least 4 CPUs and 16G. Paper 2 can open independently. The command reads the latest matching DDG failures, loads the original code at `1e8bd145` in a private directory and checks the saved inputs before fitting. The check reports whether the model produced constant predictions, raised an error or gave a different result on the repeat. The check leaves jobs, retries and the ledger untouched.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show 57a5c6131e2a:PAPERS_LEDGER_REVIEW/ddg_arc.py | /data/stat-cadd/scat9264/py311-kirby/bin/python3 -IBu -
+```
+
+[Artificial examples](../tests/test_papers_ddg_arc.py) reproduced both errors locally with constant predictions. A separate example identified a fitting exception. The actual cause on ARC remains unverified.
+
 **1 January 2027, 16:48:31 UTC.** The [ARC progress report](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) counted 17,021 saved scores across seven failed first attempts. The score databases, associated files and recorded attempts remained unchanged during the check. Reuse on retry remains unverified.
 
 Saved scores by outer fold and method follow. The seven attempts hold 7,156 DNN, 9,636 SVM and 229 kNN scores.
