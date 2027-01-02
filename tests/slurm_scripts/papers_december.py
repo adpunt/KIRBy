@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 HOME = Path('/data/stat-ecr/scat9264')
 REPO = HOME / 'KIRBy'
@@ -430,7 +431,7 @@ def interactive(session=SESSION):
 def idle(message):
     return (len(re.findall(r'^Remaining \|', message, re.M)) == 1
             and 'changed during' not in message.lower()
-            and not re.search(r'\b[1-9][\d,]* (?:other or )?unconfirmed\b', message.lower())
+            and not re.search(r'\b[1-9][\d,]* (?:(?:other or )?unconfirmed|other claims? to check)\b', message.lower())
             and bool(re.search(r'^Remaining \| 0 confirmed active \|', message, re.M)))
 
 
@@ -504,12 +505,14 @@ def selected():
     return names | ({'c01'} if early.get('c01_tasks') else set())
 
 
-def queue_counts(head, *, track=False):
+def queue_counts(head, *, track=False, quiet=False):
     """Keep the complete response for checks. Print only totals, even for older readers."""
     args = queue_args(head, status=True)
     if not track:
         args.remove('--track')
     message = run(args, capture=True, silent=True, read_error=True)
+    if quiet:
+        return message
     if track and re.search(r'^Progress \| \d+ active \| [1-9]\d* needing attention$', message, re.M):
         again = run([arg for arg in args if arg != '--track'], capture=True, silent=True, read_error=True)
         if re.search(r'^Progress \| \d+ active \| 0 needing attention$', again, re.M):
@@ -564,6 +567,7 @@ def allocation():
             or not re.fullmatch(r'arc-c[0-9]+(?:\.[a-zA-Z0-9.-]+)?', fields[6])):
         raise ValueError('Cannot verify one running allocation on this ARC node.')
     print(f'Current ARC session | {fields[3]} left | {fields[4]} CPUs | {fields[5]} memory')
+    return fields
 
 
 def private_copy(version=WORKER):
@@ -671,6 +675,107 @@ def c01(*, apply=False):
     if not apply and 'c01' not in selected():
         print('To open C01 on the tasks listed above with all their selected models, run')
         print(command('c01'))
+
+
+def _paper2_session():
+    """Check one live allocation before reading any workers or changing the run."""
+    interactive(CROP_SESSION)
+    fields = allocation()
+    if not fields:
+        raise ValueError('Could not verify the interactive session.')
+    match = re.fullmatch(r'(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)', fields[3])
+    if not match:
+        raise ValueError('Cannot read the time left in the interactive session.')
+    days, hours, minutes, seconds = (int(i or 0) for i in match.groups())
+    size, unit = re.fullmatch(r'(\d+)([MGT]?)', fields[5]).groups()
+    memory = int(size) * {'': 1, 'M': 1, 'G': 1024, 'T': 1024**2}[unit]
+    if int(fields[4]) < 4 or memory < 16384:
+        raise ValueError('Use an ARC interactive session with at least 4 CPUs and 16G.')
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def _paper2_settings():
+    cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
+    if cfg.get('open', {}).get('paper2') is not False:
+        raise ValueError('Check the current Paper 2 switch before opening individual experiments.')
+    early = cfg.get('early_experiments', {})
+    if 'c01' in early.get('paper2', ()):
+        raise ValueError('C01 is already open for all tasks. No changes requested.')
+    return early
+
+
+def _paper2_apply(key, folder):
+    """Use the installed checks, including the saved example and the locked settings write."""
+    path = folder / f'{key}.log'
+    args = [*PY, str(SCRIPTS / 'papers_first_experiments.py'), '--run', str(RUN), '--only', key]
+    if key == 'c01':
+        args.append('--without-dnn')
+    elif key != 'c04':
+        raise ValueError('Expected C01 or C04.')
+    with path.open('x') as report:
+        try:
+            run([*args, '--apply'], log=report)
+        except subprocess.CalledProcessError:
+            report.flush()
+            reason = next((line for line in reversed(path.read_text(errors='replace').splitlines())
+                           if line.startswith('Check the independent experiments. ') and 'arc:' not in line), '')
+            print(f'{key.upper()} | check stopped | {reason[:160] or path}', flush=True)
+            return False
+    early = _paper2_settings()
+    if key == 'c01':
+        tasks = early.get('c01_tasks')
+        confirmed = (isinstance(tasks, dict) and tasks
+                     and all(isinstance(models, list) and models and 'dnn' not in models
+                             for models in tasks.values()))
+        scope = f'{len(tasks)} tasks without a DNN' if confirmed else ''
+    else:
+        confirmed = 'c04' in early.get('paper2', ())
+        scope = 'regression'
+    if not confirmed:
+        print(f'{key.upper()} | opening unconfirmed in the saved settings | {path}', flush=True)
+        return False
+    estimates = re.findall(rf'^{key.upper()} \| ready now \d+ \| after opening (\d+)$',
+                           path.read_text(errors='replace'), re.M)
+    count = f' | {estimates[0]} ready in the preview' if len(estimates) == 1 else ''
+    print(f'{key.upper()} | open in the December ledger | {scope}{count}', flush=True)
+    return True
+
+
+def open_paper2(head, *, wait=False):
+    """Open the two independent comparisons in the general ledger. Never submit jobs."""
+    remaining = _paper2_session()
+    _paper2_settings()
+    if head not in CHECKED_WORKERS:
+        deadline = time.monotonic() + remaining
+        waiting = False
+        while True:
+            status = queue_counts(head, quiet=waiting)
+            if idle(status):
+                break
+            if not wait or deadline - time.monotonic() < 1800:
+                print('Worker unchanged. No Paper 2 switch changed. Retry in a free ARC session with')
+                print(command('open-paper2', '--wait'))
+                return
+            if not waiting:
+                print('Waiting for the current workers to finish. Leave this terminal open.', flush=True)
+                waiting = True
+            time.sleep(300)
+            if revision() != head:
+                raise ValueError('The installed version changed. Check again with\n' + command('open-paper2'))
+        install(head, target=CROP_CHECK)
+        head = revision()
+        if head != CROP_CHECK:
+            raise ValueError('Check the installed revision before opening experiments.')
+    folder = Path(tempfile.mkdtemp(prefix='paper2_open_', dir=RUN.parent))
+    print(f'Paper 2 reports | {folder}', flush=True)
+    failed = []
+    for key in ('c01', 'c04'):
+        if not _paper2_apply(key, folder):
+            failed.append(key.upper())
+    print('General ledger workers take available work. No Slurm jobs changed.', flush=True)
+    queue_advice(queue_counts(head), head)
+    if failed:
+        raise ValueError(f'Check {", ".join(failed)} in {folder}. Any verified opening is preserved.')
 
 
 def _crop_files(folder, version=CROP_CHECK):
@@ -979,13 +1084,16 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
                    choices=['status', 'counts', 'allocation', 'details', 'checks', 'scores', 'searches', 'queue', 'install', 'review',
-                            'retries', 'c04', 'c01-check', 'c01', 'groups',
+                            'retries', 'c04', 'c01-check', 'c01', 'open-paper2', 'groups',
                             'crop-status', 'crop-check', 'crop', 'crop-install', 'beans-check'])
     p.add_argument('id', nargs='?')
     p.add_argument('--ahead', help='queue only, allow this many waiting jobs beyond ready work')
     p.add_argument('--preview-id', help='request the additional jobs printed by queue')
     p.add_argument('--details', action='store_true', help='show queue counts only')
+    p.add_argument('--wait', action='store_true', help='wait in this interactive shell for earlier workers')
     a = p.parse_args(argv)
+    if a.wait and a.action != 'open-paper2':
+        p.error('Use --wait only with open-paper2.')
     if a.ahead is not None and (a.action != 'queue' or not re.fullmatch('[0-9]+', a.ahead)):
         p.error('Use --ahead with queue and a nonnegative whole number.')
     ahead = int(a.ahead or 0)
@@ -1007,6 +1115,8 @@ def main(argv=None):
     if a.action == 'allocation':
         return allocation()
     head = revision()
+    if a.action == 'open-paper2':
+        return open_paper2(head, wait=a.wait)
     if a.action == 'queue':
         if a.preview_id:
             return request_jobs(head, a.preview_id, ahead=ahead)

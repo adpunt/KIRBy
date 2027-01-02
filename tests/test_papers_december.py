@@ -212,6 +212,105 @@ def session(monkeypatch):
         monkeypatch.setenv('SLURM_' + name, value)
 
 
+def test_open_paper2_refuses_login_and_other_actions(shell, monkeypatch):
+    with pytest.raises(ValueError, match='interactive allocation'):
+        arc.main(['open-paper2'])
+    with pytest.raises(SystemExit):
+        arc.main(['queue', '--wait'])
+    with pytest.raises(SystemExit):
+        arc.main(['open-paper2', '--preview-id', 'a' * 16])
+    assert shell == []
+    session(monkeypatch)
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-login01')
+    monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: '123|interactive|RUNNING|2:10:00|4|16G|arc-c297')
+    with pytest.raises(ValueError, match='this ARC node'):
+        arc.main(['open-paper2'])
+    assert shell == []
+
+
+@pytest.mark.parametrize('active,reason', [(6, ''), (0, '1 other claims to check'),
+                                            (0, '1 other or unconfirmed'), (0, 'Work changed during this report.')])
+def test_open_paper2_keeps_the_active_worker(shell, monkeypatch, active, reason, capsys):
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps({'open': {'paper2': False}}))
+    monkeypatch.setattr(arc, '_paper2_session', lambda: 1200)
+    monkeypatch.setattr(arc, 'run', lambda *a, **kw:
+                        f'Remaining | {active} confirmed active | 320 ready | 0 cannot start now\n{reason}\n')
+    arc.main(['open-paper2', '--wait'])
+    assert 'Worker unchanged' in capsys.readouterr().out
+    assert not list(arc.RUN.parent.glob('paper2_open_*'))
+
+
+@pytest.mark.parametrize('failure', ['', 'c01', 'c04', 'missing'])
+def test_open_paper2_uses_both_installed_checks_independently(shell, monkeypatch, failure, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-c297')
+    monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: '123|interactive|RUNNING|3:57:01|4|16384M|arc-c297')
+    calls = []
+    version = [arc.OLD]
+    monkeypatch.setattr(arc, 'revision', lambda: version[0])
+    pauses = []
+    monkeypatch.setattr(arc.time, 'sleep', pauses.append)
+    config = arc.RUN / 'RUN_SETTINGS.json'
+    saved = {'open': {'paper2': False, 'paper3': False}, 'searches': {'pruned': {'augmentation': ['capped', 'uncapped']}}}
+    config.write_text(json.dumps(saved))
+
+    def install(head, *, target):
+        assert head == arc.OLD and target == arc.CROP_CHECK and pauses == [300]
+        assert json.loads(config.read_text()) == saved
+        calls.append('install')
+        version[0] = target
+
+    def run(args, **kw):
+        assert '--ahead' not in args and '--preview-id' not in args
+        if '--status' in args or 'status' in args:
+            n = 0 if pauses else 6
+            return (f'Remaining | {n} confirmed active | 320 ready | 0 cannot start now\n'
+                    'Now | 64G | 320 calculations | 377 waiting ARC jobs | 320 matched | 0 uncovered | '
+                    '299 without measured times\n' + 'arc:123456\n' * 500)
+        assert version[0] == arc.CROP_CHECK
+        key = args[args.index('--only') + 1]
+        assert args == [*arc.PY, str(arc.SCRIPTS / 'papers_first_experiments.py'), '--run', str(arc.RUN),
+                        '--only', key, *(['--without-dnn'] if key == 'c01' else []), '--apply']
+        calls.append(key)
+        log = kw['log']
+        print('arc:123456\n' * 500, file=log)
+        if key == failure:
+            print('Check the independent experiments. Example missing.', file=log)
+            raise subprocess.CalledProcessError(1, args)
+        print(f'{key.upper()} | ready now 0 | after opening 12', file=log)
+        if failure == 'missing' and key == 'c01':
+            return
+        data = json.loads(config.read_text())
+        early = data.setdefault('early_experiments', {})
+        if key == 'c01':
+            early['c01_tasks'] = {'cdr_flexibility_l3': ['xgboost', 'lightgbm']}
+        else:
+            early['paper2'] = ['c04']
+        config.write_text(json.dumps(data))
+
+    monkeypatch.setattr(arc, 'install', install)
+    monkeypatch.setattr(arc, 'run', run)
+    if failure:
+        with pytest.raises(ValueError, match='verified opening'):
+            arc.main(['open-paper2', '--wait'])
+    else:
+        arc.main(['open-paper2', '--wait'])
+        prior = config.read_bytes()
+        arc.main(['open-paper2'])
+        assert config.read_bytes() == prior
+    assert calls == ['install', 'c01', 'c04'] + ([] if failure else ['c01', 'c04'])
+    result = json.loads(config.read_text())
+    changes = result.pop('early_experiments')
+    assert result == saved
+    assert ('c01_tasks' in changes) == (failure not in ('c01', 'missing'))
+    assert ('c04' in changes.get('paper2', [])) == (failure != 'c04')
+    output = capsys.readouterr().out
+    assert 'arc:123456' not in output and len(output.splitlines()) < 21
+    assert ('C01 | open in' in output) == ('c01_tasks' in changes)
+    assert ('C04 | open in' in output) == ('paper2' in changes)
+    assert '12 ready in the preview' in output
+
+
 def test_compact_counts_require_all_methods_on_the_same_fold(december, monkeypatch, capsys):
     from _papers_search_fixture import plan_all_methods
 
