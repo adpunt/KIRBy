@@ -32,7 +32,7 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show aaf2ce00d2ee:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 **[The three ARC checks passed](PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together).** Crop scored 1,046 correct out of 1,439 again. C01 verified ten CDR L3 views on five folds. The score check verified all 78 finished Pruned searches. Neither these checks nor the [first Crop preview](PAPERS_LEDGER_REVIEW/crop.md#adding-the-first-checked-crop-request) opened work. The earlier worker cannot read a ledger containing Crop. When it finishes, use `--next crop` for the verified request.

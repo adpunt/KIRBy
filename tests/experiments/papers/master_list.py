@@ -1051,7 +1051,7 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show aaf2ce00d2ee:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'paper2-session': ('Open the checked Paper 2 experiments',
@@ -1221,7 +1221,10 @@ def live_session():
     commands = re.findall(r'^```bash\n([^\n]+)\n```$', _section_text(page, heading), re.M)
     if commands != [
             'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=8 --mem=64G --pty /bin/bash',
-            'cd /data/stat-ecr/scat9264/KIRBy && bash tests/slurm_scripts/papers_worker.sh '
+            'cd /data/stat-ecr/scat9264/KIRBy && '
+            '[[ ${SLURM_JOB_ID:?Use an ARC interactive session} =~ ^[1-9][0-9]*$ && '
+            '${SLURM_CLUSTER_NAME:-} = arc && ${SLURM_JOB_PARTITION:-} = interactive && '
+            '$(hostname -s) != *login* ]] && bash tests/slurm_scripts/papers_worker.sh '
             '--run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7']:
         raise ValueError('Check the ARC allocation and the general worker command for this run')
     print('ARC login · one tab per new allocation. Skip in a free 8 CPU, 64G session.')

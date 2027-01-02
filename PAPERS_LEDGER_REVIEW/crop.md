@@ -84,7 +84,7 @@ A separate ledger with Crop alone failed the audit because the 39 original tasks
 **31 December · ordinary ARC fit verified.** Job `14447877` ran the proposed 200-tree QUANT fit in 58.77 seconds with 16 GiB. It matched the earlier 1,046 correct out of 1,439, including predictions and probabilities. The live ledger contained zero Crop fits. The [next check](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) reads this result.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show aaf2ce00d2ee:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop
 ```
 
 The private check used `86bad4130e2e`, checked 660 CPU requests and ran one fit. The 10,800-second limit applies to the fit. The [report](../PAPERS_ARC_NEXT.md#check-crop-c01-and-pruned-scores-together) verified the same inputs as the first ARC check.
@@ -152,7 +152,7 @@ Preserve explicit source paths. Otherwise the reader checks the Crop bundle’s 
 In an ARC interactive CPU session, this command reads the December ledger and tests imports in a private copy. The command can run while existing workers are active. It cannot install a worker, change the plan or start fits. The [ordinary first fit](#ordinary-crop-fit-with-the-39-existing-tasks) has a separate check.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show aaf2ce00d2ee:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" crop-status
 ```
 
 The reader prints a read-only notice at startup and keeps the full output in a private file. The interrupted check left import coverage unconfirmed. Neither the 660 proposed fits nor the diagnostic results count as production fits. [Six import checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx347f.log) passed on the Mac. ARC imports remain unverified.

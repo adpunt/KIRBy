@@ -2,6 +2,16 @@
 
 [Master list](../PAPERS_TONIGHT.md) · [ARC instructions](../PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits) · [Antibody chat](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8)
 
+## FLAb Adams binding on 2 January
+
+The [ARC report](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) identified the group split error in all ten capped and uncapped searches. The error occurred on inner fold 0 with two views and a DNN internal evaluator. The error reported 1,999 training samples on each outer fold except fold 2, with 2,000 samples.
+
+The earlier check expected the search name to end in `s42`. Adams binding uses AUROC and appends `__auc1`. [The corrected check](../tests/experiments/papers/augmentation_groups.py) compares the full name with the one used for the saved scores. The ten reported names matched on the Mac. The corresponding names without the suffix did not match.
+
+[The private test](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx385b.log) used artificial scores and kept the retry checks from `86bad413`. All 25 checks passed. The [ARC command](../PAPERS_ARC_NEXT.md#check-the-augmentation-split) reads the corrected check from `df15d140` without replacing any installed files. Production verification of the training samples and predictions is still needed.
+
+At the reported attempt counts, four searches on outer folds 0 and 1 needed a reviewed retry. The other six had one attempt each. No retry was released by the Mac check.
+
 ## Capped and uncapped searches on 30 December
 
 **31 December · ARC job 14441923.** [The private check](../PAPERS_ARC_NEXT.md#check-the-augmentation-split) on arc-c297 used reader `02a61936f120`, four allocated CPUs and 16 GiB. All nine failures with added features matched the group split error. HIC, colloidal stability and titer each had one capped and one uncapped failure. AC-SINS had two capped and one uncapped failure.
@@ -25,7 +35,7 @@ The first ARC check stopped before any prediction. It required eight CPUs before
 
 Five groups supply the outer folds. After reserving one for the outer test, one for inner validation and one to assess the feature allocation, the ranking fit has two groups left. On both failed fits the groups contain 48 and 44 samples. Requesting three folds was impossible. KIRBy now trains once on each group and predicts the other. It keeps the existing three folds whenever possible. The outer folds, models and budgets are unchanged. The Papers worker still refuses a single group, misaligned group IDs or missing predictions.
 
-**Scope.** This pattern occurs on all four Ginkgo tasks and both FLAb Adams tasks. Each has five outer folds and two searches with augmentation. These 60 searches are potentially affected. Only the two above are confirmed failures from this cause. The 16 original failures below involved constant predictions.
+**Scope.** This pattern occurs on all four Ginkgo tasks and both FLAb Adams tasks. Each has five outer folds and two searches with augmentation. These 60 searches are potentially affected. The two original examples prompted the checks above. The later [Adams binding report](#flab-adams-binding-on-2-january) covers ten more failures. The 16 original failures below involved constant predictions.
 
 | Issue | Evidence | Fix | Mac check | ARC check | Production | Next |
 |---|---|---|---|---|---|---|

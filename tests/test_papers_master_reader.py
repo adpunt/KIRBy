@@ -56,7 +56,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
-            (['--next'], 'd6e526436811:tests/slurm_scripts/papers_december.py'),
+            (['--next'], 'aaf2ce00d2ee:tests/slurm_scripts/papers_december.py'),
             (['--next', 'times'], 'run_2026_12_18_72fe9ec7 --budget-times'),
             (['--next', 'c33'], '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009'),
             (['--next', 'live'], 'papers_worker.sh --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7')]:
@@ -571,6 +571,29 @@ def test_one_fold_can_improve_at_both_fixed_budgets_but_choose_a_third(capsys):
     assert '4,000 on 1 · 8,000 on 1 · either on 1.' in logd
 
 
+@pytest.mark.parametrize('host, job, partition, cluster, allowed', [
+    ('arc-login01', '', '', '', False),
+    ('arc-login02', '123', 'interactive', 'arc', False),
+    ('arc-c297', '', 'interactive', 'arc', False),
+    ('arc-c297', 'abc', 'interactive', 'arc', False),
+    ('arc-c297', '123', 'medium', 'arc', False),
+    ('arc-c297', '123', 'interactive', 'htc', False),
+    ('arc-c297', '123', 'interactive', 'arc', True),
+])
+def test_interactive_command_checks_allocation_before_running_old_code(
+        host, job, partition, cluster, allowed, capsys):
+    assert master.main(['--next', 'live']) == 0
+    command, = [s for s in capsys.readouterr().out.splitlines() if s.startswith('cd ')]
+    guard = command.partition(' && ')[2].partition(' && bash tests/')[0]
+    assert guard.startswith('[[') and guard.endswith(']]')
+    # Exercise only the shell condition. A marker stands in for the worker.
+    reply = subprocess.run(['bash', '-c', 'hostname() { echo "$example"; }\n' + guard + ' && echo allowed'],
+                           env=dict(example=host, SLURM_JOB_ID=job, SLURM_JOB_PARTITION=partition,
+                                    SLURM_CLUSTER_NAME=cluster), capture_output=True, text=True)
+    assert (reply.returncode == 0) is allowed
+    assert reply.stdout == ('allowed\n' if allowed else '')
+
+
 def test_general_worker_uses_the_same_arguments_as_batch_workers(tmp_path, monkeypatch, capsys):
     assert master.main(['--next', 'live']) == 0
     command, = [s for s in capsys.readouterr().out.splitlines() if s.startswith('cd ')]
@@ -646,14 +669,14 @@ def test_run_without_chat_only_prints_the_pinned_reader(tmp_path, monkeypatch, c
     assert master.main(['--next', 'worker']) == 0
     assert capsys.readouterr().out.splitlines() == [line]
     assert 'git fetch --quiet --no-tags origin similarity-metrics-study' in line
-    assert 'd6e526436811:tests/slurm_scripts/papers_december.py' in line
+    assert 'aaf2ce00d2ee:tests/slurm_scripts/papers_december.py' in line
     assert line.endswith('> "$L" && python3 -B "$L"')
     for action in ('sbatch', 'srun ', '--apply', '--preview-id', 'git pull', ' install', ' c04', ' retries'):
         assert action not in line
     guide = tmp_path / 'guide.md'
     before = master.ARC.read_text()
     monkeypatch.setattr(master, 'ARC', guide)
-    for changed in [line + ' install', line.replace('d6e526436811', 'HEAD'),
+    for changed in [line + ' install', line.replace('aaf2ce00d2ee', 'HEAD'),
                     line.replace('next.XXXXXXXX', 'RUN_SETTINGS.json')]:
         guide.write_text(before.replace(line, changed))
         assert master.main(['--next']) == 1
