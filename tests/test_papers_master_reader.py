@@ -124,10 +124,14 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
         assert planned == 5 * sum(name == 'Original' or bool(t['donors']) for t in tasks.values())
         methods[name] = planned, complete, verified, pending, failed, unnamed
     planned, complete, verified, pending, failed, unnamed = map(sum, zip(*methods.values()))
-    assert planned == 505 and complete == verified == 78 and failed == 30 and unnamed == 0
-    assert master._counts(folds)['verified'] == methods['Original'][2] - methods['Original'][5] == 76
-    assert folds['caco2'][:3] == ('verified',) * 3
-    assert folds['flab_binding_adams'][:3] == ('verified', 'verified', 'running')
+    assert planned == 505 and complete == verified == 83 and failed == 46 and unnamed == 0
+    assert master._counts(folds)['verified'] == methods['Original'][2] - methods['Original'][5] == 80
+    assert folds['caco2'] == ('verified',) * 5
+    assert additions['Capped']['herg_ki', 0] == {'dnn': (2000,)}
+    assert additions['Original']['caco2', 4] == {'dnn': (1000,)}
+    assert additions['Original']['buchwald_hartwig', 2] == {'rf': (100,)}
+    assert folds['flab_binding_adams'][:3] == ('verified',) * 3
+    assert additions['Original']['flab_binding_adams', 2] == {'lightgbm': (500,)}
     assert additions['Original']['flab_binding_adams', 1] == {'lightgbm': (2000,)}
     assert additions['Capped']['ddg_combined', 0] == {'svm': (500,)}
     assert additions['Uncapped']['ddg_combined', 0] == {'svm': (500,)}
@@ -136,7 +140,7 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
     assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
     assert f'{complete} of {planned} Pruned searches recorded complete' in overview
     assert f'{verified} verified, {pending} awaiting score checks' in overview
-    assert '377 waiting jobs cover 322 ready' in overview
+    assert '377 waiting jobs cover 320 ready' in overview
     assert any(line.startswith('python3 -B ') and line.endswith(' --next')
                for line in overview.splitlines())
     assert master.main(['--folds', 'recorded']) == 0
@@ -177,17 +181,18 @@ def test_caco2_finish_time_and_earlier_report_without_it():
     earlier = source.replace(finish, finish.replace('2026-12-31 10:35:01', 'not reported'))
     assert master.later_scores(tasks, earlier, base) == master.later_scores(tasks, source, base)
     with pytest.raises(ValueError, match='caco2 fold 2'):
-        master.later_scores(tasks, earlier.replace('ARC · report received 2026', 'ARC · 2026'), base)
+        master.later_scores(tasks, earlier.replace('ARC · report received 2027', 'ARC · 2027'), base)
 
 
 def test_recent_wins_are_separate_from_timed_pairs(capsys):
     assert master.main(['--c33']) == 0
     current = capsys.readouterr().out
-    assert 'chembl_qsar_fxa 2/2' in current and 'caco2 3/3' in current
-    assert 'verified for 10 of 39' in current
+    assert 'chembl_qsar_fxa 2/2' in current and 'caco2 4/5' in current
+    assert 'verified for 11 of 39' in current
     assert master.main(['--topic', 'budgets']) == 0
     text = capsys.readouterr().out
     assert '18 of 62 verified folds' in text and '24 of 76 verified folds' in text
+    assert '25 of 80 verified folds' in text
     assert master.main(['--budget-times']) == 0
     timing = capsys.readouterr().out
     assert '29 Dec 2026' in timing and 'Awaiting comparable results on 23 tasks' in timing
@@ -201,7 +206,8 @@ def test_later_winners_show_the_time_of_the_attempt_only(action, capsys):
     report = capsys.readouterr().out
     assert 'seconds for the last attempt across budgets' in report
     assert 'Original fold 2 · 42,355.5 s · RMSE · dnn 0.28074213 at 2000, svm 0.28717723 at 250' in report
-    assert report.count('Original fold ') == 3
+    assert report.count('Original fold ') == 5
+    assert 'Original fold 4 · 41,166.8 s · RMSE · dnn 0.28148073 at 1000' in report
     assert 'settings timed' not in report
     assert master.main([action, 'ddg_combined']) == 0
     report = capsys.readouterr().out
@@ -212,8 +218,8 @@ def test_later_winners_show_the_time_of_the_attempt_only(action, capsys):
 def test_queue_topic_only_shows_latest_coverage(capsys):
     assert master.main(['--topic', 'queue']) == 0
     report = capsys.readouterr().out
-    assert '322 ready calculations' in report and '377 waiting jobs' in report
-    assert '55 spare' in report and '--next status' in report
+    assert '320 ready calculations' in report and '377 waiting jobs' in report
+    assert '57 spare' in report and '--next status' in report
     assert '248' not in report and '14441923' not in report
     assert len(report.splitlines()) <= 10
     assert max(map(len, report.splitlines())) <= 88
@@ -261,7 +267,7 @@ def test_c33_review_counts_named_tasks_once_and_separates_actual_width(capsys):
     assert master.main(['--c33', 'abagym_EGFR', 'logd', 'herg', 'caco2']) == 0
     report = capsys.readouterr().out
     assert 'C33 is planned on 14 of 20 prediction folds.' in report
-    assert 'would add 6 folds' in report and 'caco2 3/3' in report
+    assert 'would add 6 folds' in report and 'caco2 4/5' in report
     assert master.main(['--c33', 'abagym_EGFR', 'herg_ki']) == 0
     assert 'No additional C33 folds' in capsys.readouterr().out
     assert master.main(['--c33', 'logd', 'typo']) != 0
@@ -587,6 +593,25 @@ def test_advance_preview_uses_same_short_reader(monkeypatch, capsys):
     commands = [s for s in output.splitlines() if s.startswith('cd ')]
     assert commands == [master._arc_command('queue') + ' --ahead 39']
     assert not any(word in output for word in ('--preview-id', 'scancel', 'scontrol', 'sbatch', '--details'))
+
+
+def test_paper2_open_is_explicit_and_distinct_from_progress(tmp_path, monkeypatch, capsys):
+    assert master.main(['--next', 'paper2-status']) == 0
+    status, = capsys.readouterr().out.splitlines()
+    assert status.endswith(' -B - --progress') and 'open-paper2' not in status
+    assert master.main(['--next', 'open-paper2']) == 0
+    _, session, _, command = capsys.readouterr().out.splitlines()
+    assert session.startswith('srun --clusters=arc -p interactive ') and '--mem=16G' in session
+    assert command.endswith('python3 -Bu "$L" open-paper2 --wait')
+    assert '21358d32b8ae:tests/slurm_scripts/papers_december.py' in command
+    assert not any(word in command for word in ('--preview-id', 'scancel', 'scontrol', 'sbatch'))
+    original = master.ARC.read_text()
+    page = tmp_path / 'guide.md'
+    monkeypatch.setattr(master, 'ARC', page)
+    for text in (command, session):
+        page.write_text(original.replace(text, text + ' --other'))
+        assert master.main(['--next', 'open-paper2']) == 1
+        assert not capsys.readouterr().out
 
 
 def test_paper2_shows_the_checked_preview_only(tmp_path, monkeypatch, capsys):

@@ -2,9 +2,11 @@
 
 [Master list](PAPERS_TONIGHT.md) · [ARC evidence](PAPERS_TONIGHT.md#arc-progress) · [Failed antibody searches](PAPERS_LEDGER_REVIEW/antibodies.md)
 
+**2 January · Paper 2.** [Open C01 and C04](#open-the-checked-paper-2-experiments) in one interactive terminal. [Read current eligibility](#check-paper-2-progress) on ARC login. Keep all waiting jobs.
+
 ## Run without the chat
 
-**31 December · ARC login.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/d6e526436811839672923dde33e7a851f08cce09/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
+**ARC login · general status.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/d6e526436811839672923dde33e7a851f08cce09/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
@@ -23,11 +25,45 @@ Paper 3 waits for the coefficient review. Selecting larger C33 budgets for predi
 
 The [two chromosome checks](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) compare the stored labels, chromosome groups, folds and all 19 ordered feature arrays with the Mac. They cannot release a retry.
 
+**2 January 2027 · 19:00:06 UTC.** Six workers were active. The 377 waiting jobs covered all 320 ready calculations. Of the 320, 239 were first attempts, 70 were eligible after a timeout and 11 were eligible after a failure. Recheck coverage after opening work.
+
 **1 January 2027 · exact time omitted.** Eleven workers were active. The 377 waiting jobs covered all 322 ready calculations. Of these calculations, 288 lacked matching times. Keep all existing jobs. Work changed during the report. Recheck after opening work or completing a build.
 
 **30 December · last report before adding searches.** The 135 waiting jobs covered all 103 ready calculations. The 40 eligible timeout retries are included. Thirteen calculations were active. Slurm gave no start estimates. The report lacked measured times for 86 calculations. The 142 completions include three beyond the dated fold report. The queue report supplied no individual scores.
 
 **Short queue checks.** Use [counts](#check-the-queue-after-submission) to see demand, coverage and warnings. The reader keeps individual jobs off screen even if an older Slurm report lists every ID. `details` now gives the same short output. For the resources of the current shell, add `allocation` to the saved reader command. Outside an interactive session the check stops before asking Slurm.
+
+## Open the checked Paper 2 experiments
+
+**2 January 2027 · ARC login.** Use one free interactive allocation. Keep existing general jobs. If the opening command is already waiting, leave that terminal open.
+
+```bash
+srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash
+```
+
+## Inside the ARC session for Paper 2
+
+Wait for the compute node prompt. Paste once and leave the session open.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 21358d32b8ae:tests/slurm_scripts/papers_december.py > "$L" && python3 -Bu "$L" open-paper2 --wait
+```
+
+The [command](https://github.com/adpunt/KIRBy/blob/21358d32b8ae745dadfb1d998fa1344ce6b89982/tests/slurm_scripts/papers_december.py) waits in the foreground while earlier workers are active. The installer checks the saved searches, local edits and active jobs again before updating the checkout to `86bad413`. No Slurm job is submitted, cancelled or held.
+
+- **C01 | open** means individual views are enabled for the 13 tasks whose selected models exclude DNNs. C01 uses every selected model on each task. Twelve tasks had the required views at the 2 January preview.
+- **C04 | open** means the comparison with and without feature weighting is enabled for regression. Twenty-three tasks had the required views.
+- **Worker unchanged** leaves the settings alone. If workers are still active with less than 30 minutes to spare, repeat in a new session. If one comparison fails its check, read the short error and retain any verified opening.
+
+The two experiments use the existing December ledger and general workers. Opening a comparison makes the calculation available when the prerequisites are met. A Slurm start can come later. No C02, C33, initial sweep, retry or Paper 3 setting changes.
+
+## Check Paper 2 progress
+
+**ARC login · read only.** The [reader](https://github.com/adpunt/KIRBy/blob/f60bfb6d072257fd77fdbaacb452fc673f202983/PAPERS_LEDGER_REVIEW/paper2_arc.py) prints six lines when the ledger is stable. The counts distinguish eligible work, claims, recorded completions and failures. A running claim needs Slurm confirmation.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show f60bfb6d0722:PAPERS_LEDGER_REVIEW/paper2_arc.py | /data/stat-cadd/scat9264/py311-kirby/bin/python3 -B - --progress
+```
 
 ## Preview Paper 2 on ARC
 
@@ -209,7 +245,7 @@ The ledger checks ownership under a lock. In a Mac check of `1e8bd145` with the 
 
 **View count on restart.** The saved blueprint and the database both kept the requested number of views. Python omitted that number from the returned results for 13 of 32 surviving settings. The [ARC winner check](tests/experiments/papers/pruned_winners.py) reads directly from the database. The local reader fix restored all 32 counts, with identical scores. See `pruning111b.log` and `prune112a.log`. The change has not been installed on ARC.
 
-This command does not open experiments. [C04 and S01](tests/slurm_scripts/runbook/PAPERS.md#one-open-distance-calculation-per-interactive-session) have a separate command after the new worker is installed and those experiments open. The [private checks](#check-distances-in-parallel-on-arc) have already finished.
+This general worker reads the current settings. [Opening C01 and C04](#open-the-checked-paper-2-experiments) uses the same workers. Paper 3 stays closed.
 
 ## Preview C33 before prediction
 

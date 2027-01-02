@@ -1,18 +1,18 @@
 # Papers 2 and 3 · master list
 
 ARC on 29 December at 15:56 UTC. Individual fold records only. The later totals are separate.
-Saved plan                    31 December, 20:33 UTC · 78 of 505 Pruned searches recorded complete. 78 verified, 0 awaiting score checks.
-Score checks                  76 originals verified. All required methods verified on 25 of 195 folds.
-Queue                         1 January · 11 active. 377 waiting jobs cover 322 ready calculations. Work changed during the check.
+Saved plan                    2 January, 19:00 UTC · 83 of 505 Pruned searches recorded complete. 83 verified, 0 awaiting score checks.
+Score checks                  80 originals, 2 capped and 1 uncapped verified. All required methods verified on 25 of 195 folds.
+Queue                         2 January, 19:00 UTC · 6 active. 377 waiting jobs cover 320 ready calculations.
 Individual fold table         29 December at 15:56 UTC
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
 Ginkgo                        Four tasks paused. Nine failures with added features matched the split error.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
-First paper experiments       C01 passed on CDR L3. C04 passed on hERG Ki. Both private.
+First paper experiments       Paper 2 closed at the preview. C01 and C04 passed private checks.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
 Initial sweeps                Crop matched the earlier ARC predictions. Zero live fits. Initial selection held.
-Next on ARC                   Keep existing jobs. Check Crop after the earlier workers finish. Leave Ginkgo paused.
+Next on ARC                   Keep queued jobs. Use --next open-paper2 once. Check with --next paper2-status.
 
 **You only need [the main ledger chat](codex://threads/01a27ea6-ed61-7941-8e52-e7602e6f134d) and [the ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed).** The main chat owns this list, checks how the work fits together and raises one scientific choice at a time. ARC progress covers the running jobs and saved results. The other [reviews](PAPERS_LEDGER_REVIEW/chats.md) are available as evidence. No need to reopen them or relay messages. Reports are dated. The list does not update itself.
 
@@ -24,9 +24,10 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 ## Where to resume
 
+**2 January · [open C01 and C04](PAPERS_ARC_NEXT.md#open-the-checked-paper-2-experiments).** The earlier ARC worker is still at `1e8bd145` in the supplied report. The command waits for active workers and preserves waiting jobs. The preview found 12 tasks ready for C01 without a DNN and 23 for C04. The live opening needs [confirmation](PAPERS_ARC_NEXT.md#check-paper-2-progress).
 **31 December · keep the four Ginkgo pauses.** The [ARC check](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) matched the first nine Ginkgo failures with added features against the saved group splits. Four can retry automatically after resuming. Five need a reviewed retry. No retry was released. The 16 failed original antibody searches require a separate review.
 
-**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 1 January report matched all 322 ready calculations. Use the [Paper 2 preview](PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) for current eligibility. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 2 January report matched all 320 ready calculations. Use the [Paper 2 preview](PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) for current eligibility. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
@@ -80,23 +81,26 @@ Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9
 
 ### Are enough jobs waiting?
 
-**1 January 2027 · reading time unavailable.** Keep the current jobs.
+**2 January 2027 · 19:00:06 UTC.** Keep the current jobs.
 
-377 waiting jobs covered all 322 ready calculations, leaving 55 spare. Eleven workers were active. Eight had warnings. Work changed during the report.
+377 waiting jobs covered all 320 ready calculations, leaving 57 spare. Six workers were active.
 
-Use `--next status` for warning counts and `--next paper2` for Paper 2 eligibility.
+Use `--next status` for queue totals and `--next paper2-status` for Paper 2.
 
 ### What did the earlier ARC reports show?
 
+**2 January 2027 · 19:00:06 UTC.** ARC reported 239 first attempts, 70 timeout retries and 11 failure retries ready. No claim was unconfirmed. All 83 recorded Pruned searches passed the [individual score checks](#later-pruned-scores) by 19:08:41 UTC. Of 39 builds, 36 were complete. Of 55 pretraining comparisons, 41 were complete.
+
+At the 1 January check, 377 jobs covered 322 ready calculations, leaving 55 spare. The counts changed during the report.
 **1 January 2027 · exact time omitted.** ARC recorded 160 of 4,186 calculations complete and 4,026 remaining. Eleven were active and 322 ready. The 322 comprised 306 Pruned searches, 14 pretraining searches and two builds. No Paper 2 calculation appeared in ready work. The summary did not name the active calculations. Of the 322 ready calculations, 288 had no matching times. The report changed during the check.
 
 Of the 3,693 calculations unable to start, 3,587 were closed, 45 lacked views, 31 had other requirements, 29 were failed and one claim needed checking.
 
 **31 December, 20:33 UTC.** The 377 waiting jobs covered all 331 ready calculations, leaving 46 spare. Twelve workers were active. Of the ready calculations, 300 had no matching times.
 
-**Which five calculations finished?** The previous breakdown had 36 builds, 78 Pruned searches and 41 pretraining comparisons, totalling 155. If the plan and previous completions were unchanged, all five additional completions were Pruned searches. The [Paper 2 check](PAPERS_LEDGER_REVIEW/paper2.md#which-tasks-have-enough-pruned-results-for-paper-2) accounts for all 3,587 closed calculations.
+**Which five calculations finished?** The previous breakdown had 36 builds, 78 Pruned searches and 41 pretraining comparisons, totalling 155. The 2 January check identified four original Pruned searches and one capped search. The [Paper 2 check](PAPERS_LEDGER_REVIEW/paper2.md#which-tasks-have-enough-pruned-results-for-paper-2) accounts for all 3,587 closed calculations.
 
-The 45 searches waiting for views require at least three unfinished builds because each build supplies at most 15 Pruned searches. The 14 ready pretraining comparisons account for all 55 alongside the 41 completed. Subtracting 36 builds and 41 comparisons from 160 leaves 83 Pruned searches. **Only 78 have individually verified scores.** The summary does not identify the tasks, folds or methods for the other five searches.
+The 45 searches waiting for views require at least three unfinished builds because each build supplies at most 15 Pruned searches. The 14 ready pretraining comparisons account for all 55 alongside the 41 completed. Subtracting 36 builds and 41 comparisons from 160 leaves 83 Pruned searches. The later report identified Caco-2 folds 3 and 4, Buchwald–Hartwig fold 2, FLAb Adams binding fold 2 and hERG Ki capped fold 0.
 
 **31 December · check begun at 20:33:42 UTC.** The 57 confirmed retries after time limits are already included. The shorter queue check reported four active calculations needing attention, three at risk of reaching the time limit. The separate progress report found five at risk as the estimates changed. The earlier warnings about job status on the six medium workers cleared. ADME HLM capped fold 0 had reached 668 of 3,360 pruning configurations with 23 h 31 min left.
 
@@ -189,7 +193,7 @@ The [proposed worker and the Mac code](PAPERS_LEDGER_REVIEW/results.md#can-the-i
 
 ### Later Pruned scores
 
-ARC · report received 2026-12-31 20:57 UTC
+ARC · report received 2027-01-02 19:08:41 UTC
 
 Each line gives one finished attempt after the 29 December fold table. Times cover the last attempt only. Each model has its best inner validation score and requested feature count. Lower RMSE, higher MCC, higher AUROC or higher Spearman wins. The ARC `events.jsonl` record confirms the finish time for Caco-2 fold 2. A pending score cannot enter a comparison. Failed attempts appear separately below.
 
@@ -211,13 +215,17 @@ Each line gives one finished attempt after the 29 December fold table. Times cov
 | flab_binding_adams | 0 | Original | 2026-12-31 08:07:38 | 34128.1 | auc | lightgbm 0.92447807 at 1000, xgboost 0.92504697 at 500 |
 | caco2 | 2 | Original | 2026-12-31 10:35:01 | 42355.5 | rmse | dnn 0.28074213 at 2000, svm 0.28717723 at 250 |
 | flab_binding_adams | 1 | Original | 2026-12-31 20:21:48 | 44045.2 | auc | lightgbm 0.92487585 at 2000, xgboost 0.92430961 at 2000 |
+| caco2 | 3 | Original | 2026-12-31 22:10:53 | 41749.9 | rmse | dnn 0.27271750 at 2000, svm 0.28030449 at 500 |
+| buchwald_hartwig | 2 | Original | 2026-12-31 23:36:11 | 70637 | rmse | lightgbm 14.75893869 at 1000, rf 14.34774404 at 100 |
+| herg_ki | 0 | Capped | 2027-01-01 02:07:51 | 109331.2 | rmse | dnn 0.56238741 at 2000, svm 0.56523691 at 2000 |
+| caco2 | 4 | Original | 2027-01-01 09:37:04 | 41166.8 | rmse | dnn 0.28148073 at 1000, svm 0.29147053 at 1000 |
+| flab_binding_adams | 2 | Original | 2027-01-01 10:24:37 | 50566 | auc | lightgbm 0.93004194 at 500, xgboost 0.92920225 at 1000 |
 
 Other original searches with individual ARC reports since the earlier table follow. This is a partial list.
 
 | Task | Fold | Latest observation |
 |---|---:|---|
 | nt_H3K27me3 | 1 | failed |
-| flab_binding_adams | 2 | running |
 
 ### Saved results on ARC
 
@@ -382,15 +390,17 @@ The ledger changed during the report. The totals describe the start of the check
 
 **1 January 2027, 16:48:31 UTC · DDG combined only.** ARC counted [17,021 saved scores across seven failed first attempts](PAPERS_LEDGER_REVIEW/searches.md#ddg-combined-failed-attempts). Capped failed on folds 1–4 and uncapped on 1–3. Only capped fold 4 confirmed identical predictions. Uncapped fold 4 was marked running in the ledger. Reuse of the saved scores remains unverified.
 
-**31 December · check started at 20:33:42 UTC.** [Later scores](#later-pruned-scores) supplement the 29 December fold table. Every verified result now has a task name and fold number. Failed attempts can still be eligible for a retry.
+**2 January · verification at 19:08:41 UTC.** [Later scores](#later-pruned-scores) supplement the 29 December fold table. The 19:00 report counted 46 failed Pruned searches. The split by method below follows the named failures since 31 December. A failed attempt can still be eligible for retry.
 
 | Pruned method | Planned | Recorded complete | Verified | Awaiting checks | Failed | Unnamed |
 |---|---:|---:|---:|---:|---:|---:|
-| Original | 195 | 76 | 76 | 0 | 17 | 0 |
-| Capped | 155 | 1 | 1 | 0 | 7 | 0 |
-| Uncapped | 155 | 1 | 1 | 0 | 6 | 0 |
+| Original | 195 | 80 | 80 | 0 | 17 | 0 |
+| Capped | 155 | 2 | 2 | 0 | 15 | 0 |
+| Uncapped | 155 | 1 | 1 | 0 | 14 | 0 |
 
 **All required methods.** ARC verified every required method on 25 of 195 outer folds. AbAgym EGFR, CDR H3, CDR L3 and therapeutic humanness passed on all five folds. On DDG combined fold 0 the original SVM scored best across methods at 0.459054 inner Spearman. The capped DNN improved on the original DNN. [Scores and attempt times](PAPERS_LEDGER_REVIEW/searches.md#which-pruned-scores-are-available-before-a-fold-finishes).
+
+**2 January failures.** The 16 additional failures include five capped and five uncapped searches for FLAb Adams binding. DDG added capped folds 3 and 4 and uncapped fold 3. hERG Ki added capped fold 1 and uncapped fold 0. Mpro uncapped fold 0 had no duration or exit code. Two separate FLAb builds failed on Koenig binding and Adams expression.
 
 **31 December failures.** Of 30 failed searches, 16 were original antibody searches and one was [H3K27me3 fold 1](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches). Of the 13 failures with added features, nine matched the Ginkgo split error. The other four were both methods on DDG combined folds 1 and 2. All four returned non-finite predictive scores for added features. The cause is still being checked.
 
@@ -524,6 +534,8 @@ The last detailed paper reports showed no verified production experiment results
 **Counts.** There are 195 original outer folds. Adding two searches on each of five folds for 31 tasks with donors adds 310 searches, giving 505 on the same 195 folds. The eight tasks with no registered donors are the two AbAgym tasks, both CDR flexibility tasks, AbCoV KD, both HER2 tasks and therapeutic humanness. The 400 Full comparisons count model and fold combinations. Factor Xa and Mpro have three models each. The other 37 have two each. The proposed Reduced comparison uses that same counting method. The 195 Fast entries count folds. Neither comparison count is a number of jobs to submit.
 
 ### Which searches went above 2,000 features?
+
+**2 January · original Pruned.** 2,000 won outright on 25 of 80 verified folds. One more fold tied. Smaller budgets won on 54. All five Caco-2 folds favoured the DNN. A request for 2,000 won on four folds and 1,000 won on fold 4. These scores do not measure 5,000 features.
 
 **31 December · original Pruned.** 2,000 won outright on 24 of 76 verified folds. One more fold tied. Smaller budgets won on 51. Six wins came after the earlier 62-fold check, on Factor Xa fold 1, Mpro fold 3, Caco-2 folds 0–2 and FLAb Adams binding fold 1. Across the 25 folds with all methods verified, 2,000 won four times and never tied. A smaller request won on 21.
 

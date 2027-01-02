@@ -8,6 +8,12 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 ## Which tasks have enough Pruned results for Paper 2?
 
+**2 January 2027 · ARC.** The saved setting had Paper 2 closed with no individual experiments open. No calculation was eligible, marked running, recorded complete or failed. All four tasks with complete Pruned searches offered C02 and C33 together in the preview. No task had been selected for C33 before prediction. Work changed during the preview.
+
+**[Open C01 and C04 on ARC](../PAPERS_ARC_NEXT.md#open-the-checked-paper-2-experiments).** The current general workers can take both comparisons after the checked update. The individual settings leave the overall Paper 2 switch off. [Check the live counts](../PAPERS_ARC_NEXT.md#check-paper-2-progress) before reporting either experiment as open.
+
+**Private ledger check.** On the Mac the [two saved examples](../tests/test_papers_open_both.py) used artificial results, 36 completed builds, both additional Pruned methods and all four Ginkgo pauses. The combined check offered C01 on 12 tasks and C04 on 23. General 64G workers claimed one of each without naming a task or experiment. No other Paper 2 calculation was available. The opening preserved every attempt. The ARC preview agreed on both counts before time and memory checks.
+
 **1 January · Paper 2 still appeared closed.** The [ARC summary](../PAPERS_TONIGHT.md#what-did-the-earlier-arc-reports-show) reported 3,587 closed calculations. On the unchanged December plan, the three steps offering ready work contain 39 builds, 505 Pruned searches and 55 pretraining comparisons. The other 3,587 calculations include all 877 Paper 2 entries.
 
 On a temporary copy of the plan I checked the counting rule from `papers_queue_9438890b11b8.pyz`. Marking one C02 result complete reduced the closed count to 3,586. Opening C04 alone reduced the count to 3,561. Neither matches the supplied summary. The [live preview](../PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) checks the switches directly.

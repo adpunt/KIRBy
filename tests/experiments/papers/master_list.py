@@ -1054,6 +1054,15 @@ def _arc_command(action='all'):
               'git --no-pager show d6e526436811:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     heading, expected = {
         'all': ('Run without the chat', reader),
+        'paper2-session': ('Open the checked Paper 2 experiments',
+                           'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'),
+        'open-paper2': ('Inside the ARC session for Paper 2',
+                        prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
+                        'git --no-pager show 21358d32b8ae:tests/slurm_scripts/papers_december.py > "$L" && '
+                        'python3 -Bu "$L" open-paper2 --wait'),
+        'paper2-status': ('Check Paper 2 progress',
+                          prefix + 'git --no-pager show f60bfb6d0722:PAPERS_LEDGER_REVIEW/paper2_arc.py'
+                          ' | /data/stat-cadd/scat9264/py311-kirby/bin/python3 -B - --progress'),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),
         'status': ('Check the queue after submission', reader + ' counts'),
         'paper2': ('Preview Paper 2 on ARC', prefix + 'git --no-pager show 0ee3470aaaa5:PAPERS_LEDGER_REVIEW/paper2_arc.py'
@@ -1254,7 +1263,16 @@ def next_check(where):
         return next_queue()
     if where == 'worker':
         where = 'all'
-    if where in ('all', 'queue', 'status', 'paper2', 'checks', 'scores', 'groups', 'crop', 'crop-status', 'c01-check'):
+    if where == 'open-paper2':
+        session = _arc_command('paper2-session')
+        launch = _arc_command(where)
+        print('ARC login · skip in a free interactive session with at least 4 CPUs and 16G.')
+        print(session)
+        print('Inside the allocation · run once and leave the terminal open.')
+        print(launch)
+        return
+    if where in ('all', 'queue', 'status', 'paper2', 'paper2-status', 'checks', 'scores',
+                 'groups', 'crop', 'crop-status', 'c01-check'):
         print(_arc_command(where))
         return
     if where == 'distances':
@@ -1352,11 +1370,13 @@ def main(argv=None):
                        help='list decisions or read one, e.g. paper2, cliffs, reduced or c21')
     group.add_argument('--next', nargs='?', const='all', choices=(
         'both', 'all', 'mac', 'login', 'node', 'queue', 'ahead', 'status', 'paper2', 'distances', 'additions',
+        'open-paper2', 'paper2-status',
         'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'saved', 'live',
         'c33', 'times', 'crop', 'crop-status', 'groups', 'checks', 'scores', 'c01-check'),
                        help='ARC ledger (worker), combined private checks (checks), 29 December check (saved), Crop imports (crop-status), terminal copy (sessions), '
                             'live ledger sessions (live), private Crop check (crop), augmentation split (groups), C33 preview (c33), verified Pruned results (scores), current original timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
-                            'Paper 2 eligibility (paper2), demand (queue), advance jobs (ahead) or both previews (both)')
+                            'Paper 2 eligibility (paper2), open C01 and C04 (open-paper2), live counts (paper2-status), '
+                            'demand (queue), advance jobs (ahead) or both previews (both)')
     group.add_argument('--run', type=Path, help='compare a saved Papers plan with this checklist')
     parser.add_argument('--details', action='store_true', help='list each difference with --run')
     group.add_argument('--check', action='store_true', help='compare both outlines and the Mac plan')
