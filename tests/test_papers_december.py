@@ -1604,6 +1604,37 @@ def test_failed_crop_check_does_not_echo_python_source(shell, monkeypatch):
     assert 'exit code 2' in str(caught.value) and 'source code' not in str(caught.value)
 
 
+def test_failed_slurm_allocations_may_reach_the_installers_own_check(shell, monkeypatch):
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps({'open': {'paper2': False}}))
+    status = ('Remaining | 0 confirmed active | 319 ready | 3,707 cannot start now\n'
+              'Cannot start now | 3,587 closed | 6 other claims to check\n'
+              'Claims | 76 recorded running | 0 confirmed active | other final 6 | timeout 70 | '
+              'eligible retries already counted above\n')
+    assert arc.idle(status)
+    assert arc.idle(status.replace('other final 6 | timeout 70', 'timeout 76'))
+    assert not arc.idle(status.replace('other final 6', 'unconfirmed 6'))
+    assert not arc.idle(status.replace('other final 6', 'other final 5 | unconfirmed 1'))
+    assert not arc.idle(status.replace('other final 6', 'other final 5'))
+    assert not arc.idle(status.replace('timeout 70', 'other final 70'))
+    assert not arc.idle(status.replace('6 other claims', '77 other claims'))
+    assert not arc.idle(status.split('Claims |')[0])
+    assert not arc.idle(status + 'Work changed during this report.\n')
+    assert not arc.idle(status.replace('0 confirmed active', '1 confirmed active'))
+    # No work is released when the later check finds a worker.
+    monkeypatch.setattr(arc, '_paper2_session', lambda: 13000)
+    monkeypatch.setattr(arc, 'queue_counts', lambda *args, **kwargs: status)
+    monkeypatch.setattr(arc.time, 'sleep', lambda *args: pytest.fail('waited on ended workers'))
+
+    def check(head, *, target):
+        assert head == arc.OLD and target == arc.CROP_CHECK
+        raise ValueError('A worker started while checking scores')
+
+    monkeypatch.setattr(arc, 'install', check)
+    with pytest.raises(ValueError, match='worker started'):
+        arc.main(['open-paper2', '--wait'])
+    assert not shell and not list(arc.RUN.parent.glob('paper2_open_*'))
+
+
 def test_zero_unconfirmed_jobs_does_not_block_installation():
     base = 'Remaining | 0 confirmed active | 6 ready | 1 cannot start now\n'
     assert arc.idle(base + 'Claims | 7 eligible retries | 0 other or unconfirmed\n')

@@ -429,10 +429,37 @@ def interactive(session=SESSION):
 
 
 def idle(message):
-    return (len(re.findall(r'^Remaining \|', message, re.M)) == 1
-            and 'changed during' not in message.lower()
-            and not re.search(r'\b[1-9][\d,]* (?:(?:other or )?unconfirmed|other claims? to check)\b', message.lower())
-            and bool(re.search(r'^Remaining \| 0 confirmed active \|', message, re.M)))
+    """Only let the installer recheck a stable report with no live or unknown workers."""
+    if (len(re.findall(r'^Remaining \|', message, re.M)) != 1
+            or not re.search(r'^Remaining \| 0 confirmed active \|', message, re.M)
+            or 'changed during' in message.lower()
+            or re.search(r'\b[1-9][\d,]* (?:other or )?unconfirmed\b', message.lower())):
+        return False
+    # A Slurm FAILED job leaves a running entry until another worker checks
+    # the saved attempt. The summary counts it under "other claims to check".
+    # Only the separate breakdown distinguishes a final job from an unknown one.
+    other = re.findall(r'\b([1-9][\d,]*) other claims? to check\b', message)
+    rows = re.findall(r'^Claims \| (.*)$', message, re.M)
+    if not rows:
+        return not other
+    if len(rows) != 1 or len(other) > 1:
+        return False
+    row = rows[0]
+    if row.endswith(' | 0 other or unconfirmed'):
+        return not other
+    counts = re.fullmatch(r'([\d,]+) recorded running \| 0 confirmed active \| (.+)'
+                          r' \| eligible retries already counted above', row)
+    if not counts:
+        return False
+    ended = {}
+    for part in counts[2].split(' | '):
+        match = re.fullmatch(r'(other final|timeout) ([1-9][\d,]*)', part)
+        if not match or match[1] in ended:
+            return False
+        ended[match[1]] = int(match[2].replace(',', ''))
+    total = sum(ended.values())
+    return (counts[1] == f'{total:,}'
+            and (not other or int(other[0].replace(',', '')) <= total))
 
 
 def install(head, *, target=WORKER):
