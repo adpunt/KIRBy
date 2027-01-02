@@ -4,6 +4,18 @@
 
 **Two different results matter.** The prediction tables need a hybrid chosen without using the test samples. The advice to users needs a fair measurement of how much time a shorter search saves and how much accuracy it gives up. Fast never has to choose the prediction result.
 
+## Claims after the ARC outage
+
+**2 January 2027 · 19:57:24 UTC.** [ARC progress](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) reported six workers marked FAILED by Slurm between 19:16:24 and 19:18:44 UTC. No Papers workers were active. Six searches remained marked running in the ledger. The count of 319 ready calculations excludes all six. The Paper 2 opening leaves the six claims unchanged.
+
+- Attempt 1 ended for uncapped HLM fold 0, uncapped hERG Ki fold 1, capped Mpro fold 1 and uncapped Factor Xa fold 2.
+- Attempt 2 ended for capped MDR1 fold 2 and capped RLM fold 2.
+- Separately, uncapped Mpro fold 0 reached the four-hour limit on attempt 4 on 1 January. Slurm confirmed TIMEOUT. The ledger recorded exhausted attempts.
+
+**Earlier failures on the login node.** Five second attempts stopped while loading libraries. FLAb Koenig binding and Adams expression builds lacked `libcufft.so.11`. Uncapped hERG Ki fold 0 and capped DDG combined fold 2 lacked `libtorch_cpu.so`. Capped hERG Ki fold 1 lacked `libcusparse.so.12`. Run workers only inside an allocation.
+
+Capped DDG combined fold 1 repeated the invalid score with nine added features on the login node. On a compute node, uncapped folds 1 and 2 repeated the invalid scores with 20 and ten added features respectively. Capped fold 2 first failed with five added features. The later library failure on capped fold 2 did not test the score.
+
 ## Nucleotide similarity searches
 
 **H3K27me3, outer fold 1.** The original search stopped on 30 December at 13:06:21 UTC after 51,581.4 seconds. Inner fold 3 could score neither selected view for similarity. The logged configuration requested ten features, performance weighting, DeepLIFT, a random forest internal evaluator and DNN.

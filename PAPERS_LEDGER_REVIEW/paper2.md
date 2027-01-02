@@ -12,6 +12,8 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **[Open C01 and C04 on ARC](../PAPERS_ARC_NEXT.md#open-the-checked-paper-2-experiments).** The current general workers can take both comparisons after the checked update. The individual settings leave the overall Paper 2 switch off. [Check the live counts](../PAPERS_ARC_NEXT.md#check-paper-2-progress) before reporting either experiment as open.
 
+**2 January · 19:57 UTC.** Slurm confirmed six failed jobs after the ARC outage. The ledger still marked six claims running. The [updated command](../PAPERS_ARC_NEXT.md#inside-the-arc-session-for-paper-2) accepts a complete count of ended jobs and stops for active or unconfirmed workers. The installer checks Slurm again. Opening C01 and C04 leaves the six attempts unchanged.
+
 **Private ledger check.** On the Mac the [two saved examples](../tests/test_papers_open_both.py) used artificial results, 36 completed builds, both additional Pruned methods and all four Ginkgo pauses. The combined check offered C01 on 12 tasks and C04 on 23. General 64G workers claimed one of each without naming a task or experiment. No other Paper 2 calculation was available. The opening preserved every attempt. The ARC preview agreed on both counts before time and memory checks.
 
 **1 January · Paper 2 still appeared closed.** The [ARC summary](../PAPERS_TONIGHT.md#what-did-the-earlier-arc-reports-show) reported 3,587 closed calculations. On the unchanged December plan, the three steps offering ready work contain 39 builds, 505 Pruned searches and 55 pretraining comparisons. The other 3,587 calculations include all 877 Paper 2 entries.

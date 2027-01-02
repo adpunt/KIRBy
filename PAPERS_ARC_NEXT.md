@@ -25,6 +25,8 @@ Paper 3 waits for the coefficient review. Selecting larger C33 budgets for predi
 
 The [two chromosome checks](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similarity-searches) compare the stored labels, chromosome groups, folds and all 19 ordered feature arrays with the Mac. They cannot release a retry.
 
+**2 January 2027 · 19:57:24 UTC.** Slurm confirmed all six earlier workers had failed. The ledger still showed six running claims. No Papers worker was active. The 377 waiting jobs covered all 319 ready calculations. The [opening command](#inside-the-arc-session-for-paper-2) checks Slurm again. Keep all waiting jobs.
+
 **2 January 2027 · 19:00:06 UTC.** Six workers were active. The 377 waiting jobs covered all 320 ready calculations. Of the 320, 239 were first attempts, 70 were eligible after a timeout and 11 were eligible after a failure. Recheck coverage after opening work.
 
 **1 January 2027 · exact time omitted.** Eleven workers were active. The 377 waiting jobs covered all 322 ready calculations. Of these calculations, 288 lacked matching times. Keep all existing jobs. Work changed during the report. Recheck after opening work or completing a build.
@@ -35,7 +37,7 @@ The [two chromosome checks](PAPERS_LEDGER_REVIEW/searches.md#nucleotide-similari
 
 ## Open the checked Paper 2 experiments
 
-**2 January 2027 · ARC login.** Use one free interactive allocation. Keep existing general jobs. If the opening command is already waiting, leave that terminal open.
+**2 January 2027 · ARC login.** Use one free interactive allocation. Keep existing general jobs. Run only one opening command. Leave the terminal open once worker verification starts.
 
 ```bash
 srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash
@@ -46,10 +48,10 @@ srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G -
 Wait for the compute node prompt. Paste once and leave the session open.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 21358d32b8ae:tests/slurm_scripts/papers_december.py > "$L" && python3 -Bu "$L" open-paper2 --wait
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show cc1e95d93254:tests/slurm_scripts/papers_december.py > "$L" && python3 -Bu "$L" open-paper2 --wait
 ```
 
-The [command](https://github.com/adpunt/KIRBy/blob/21358d32b8ae745dadfb1d998fa1344ce6b89982/tests/slurm_scripts/papers_december.py) waits in the foreground while earlier workers are active. The installer checks the saved searches, local edits and active jobs again before updating the checkout to `86bad413`. No Slurm job is submitted, cancelled or held.
+The [command](https://github.com/adpunt/KIRBy/blob/cc1e95d93254c5d3a384389291feb476a08d9d82/tests/slurm_scripts/papers_december.py) waits in the foreground while earlier workers are active. The installer checks the saved searches, local edits and active jobs again before updating the checkout to `86bad413`. No Slurm job is submitted, cancelled or held.
 
 - **C01 | open** means individual views are enabled for the 13 tasks whose selected models exclude DNNs. C01 uses every selected model on each task. Twelve tasks had the required views at the 2 January preview.
 - **C04 | open** means the comparison with and without feature weighting is enabled for regression. Twenty-three tasks had the required views.

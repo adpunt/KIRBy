@@ -140,7 +140,7 @@ def test_later_method_totals_do_not_promote_unverified_scores(capsys):
     assert len(overview.splitlines()) <= 9 and 'Four tasks paused' in overview
     assert f'{complete} of {planned} Pruned searches recorded complete' in overview
     assert f'{verified} verified, {pending} awaiting score checks' in overview
-    assert '377 waiting jobs cover 320 ready' in overview
+    assert '377 waiting jobs cover 319 ready' in overview
     assert any(line.startswith('python3 -B ') and line.endswith(' --next')
                for line in overview.splitlines())
     assert master.main(['--folds', 'recorded']) == 0
@@ -218,8 +218,10 @@ def test_later_winners_show_the_time_of_the_attempt_only(action, capsys):
 def test_queue_topic_only_shows_latest_coverage(capsys):
     assert master.main(['--topic', 'queue']) == 0
     report = capsys.readouterr().out
-    assert '320 ready calculations' in report and '377 waiting jobs' in report
-    assert '57 spare' in report and '--next status' in report
+    summary = ' '.join(report.split())
+    assert '319 ready calculations' in summary and '377 waiting jobs' in summary
+    assert '58 spare' in summary and '--next status' in summary
+    assert '19:57:24 UTC' in summary and 'No active workers' in summary
     assert '248' not in report and '14441923' not in report
     assert len(report.splitlines()) <= 10
     assert max(map(len, report.splitlines())) <= 88
@@ -603,7 +605,7 @@ def test_paper2_open_is_explicit_and_distinct_from_progress(tmp_path, monkeypatc
     _, session, _, command = capsys.readouterr().out.splitlines()
     assert session.startswith('srun --clusters=arc -p interactive ') and '--mem=16G' in session
     assert command.endswith('python3 -Bu "$L" open-paper2 --wait')
-    assert '21358d32b8ae:tests/slurm_scripts/papers_december.py' in command
+    assert 'cc1e95d93254:tests/slurm_scripts/papers_december.py' in command
     assert not any(word in command for word in ('--preview-id', 'scancel', 'scontrol', 'sbatch'))
     original = master.ARC.read_text()
     page = tmp_path / 'guide.md'

@@ -1058,7 +1058,7 @@ def _arc_command(action='all'):
                            'srun --clusters=arc -p interactive --time=04:00:00 --cpus-per-task=4 --mem=16G --pty /bin/bash'),
         'open-paper2': ('Inside the ARC session for Paper 2',
                         prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-                        'git --no-pager show 21358d32b8ae:tests/slurm_scripts/papers_december.py > "$L" && '
+                        'git --no-pager show cc1e95d93254:tests/slurm_scripts/papers_december.py > "$L" && '
                         'python3 -Bu "$L" open-paper2 --wait'),
         'paper2-status': ('Check Paper 2 progress',
                           prefix + 'git --no-pager show f60bfb6d0722:PAPERS_LEDGER_REVIEW/paper2_arc.py'

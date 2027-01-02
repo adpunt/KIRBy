@@ -3,7 +3,7 @@
 ARC on 29 December at 15:56 UTC. Individual fold records only. The later totals are separate.
 Saved plan                    2 January, 19:00 UTC · 83 of 505 Pruned searches recorded complete. 83 verified, 0 awaiting score checks.
 Score checks                  80 originals, 2 capped and 1 uncapped verified. All required methods verified on 25 of 195 folds.
-Queue                         2 January, 19:00 UTC · 6 active. 377 waiting jobs cover 320 ready calculations.
+Queue                         2 January, 19:57 UTC · 0 active. 377 waiting jobs cover 319 ready calculations.
 Individual fold table         29 December at 15:56 UTC
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
@@ -27,7 +27,7 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 **2 January · [open C01 and C04](PAPERS_ARC_NEXT.md#open-the-checked-paper-2-experiments).** The earlier ARC worker is still at `1e8bd145` in the supplied report. The command waits for active workers and preserves waiting jobs. The preview found 12 tasks ready for C01 without a DNN and 23 for C04. The live opening needs [confirmation](PAPERS_ARC_NEXT.md#check-paper-2-progress).
 **31 December · keep the four Ginkgo pauses.** The [ARC check](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) matched the first nine Ginkgo failures with added features against the saved group splits. Four can retry automatically after resuming. Five need a reviewed retry. No retry was released. The 16 failed original antibody searches require a separate review.
 
-**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 2 January report matched all 320 ready calculations. Use the [Paper 2 preview](PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) for current eligibility. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The 19:57 UTC report on 2 January matched all 319 ready calculations. Use the [Paper 2 preview](PAPERS_ARC_NEXT.md#preview-paper-2-on-arc) for current eligibility. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
@@ -81,13 +81,15 @@ Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9
 
 ### Are enough jobs waiting?
 
-**2 January 2027 · 19:00:06 UTC.** Keep the current jobs.
+**2 January 2027 · 19:57:24 UTC.** Keep the current jobs.
 
-377 waiting jobs covered all 320 ready calculations, leaving 57 spare. Six workers were active.
+377 waiting jobs covered 319 ready calculations, leaving 58 spare. No active workers. Six claims still said running after Slurm confirmed failure.
 
 Use `--next status` for queue totals and `--next paper2-status` for Paper 2.
 
 ### What did the earlier ARC reports show?
+
+**2 January 2027 · 19:57:24 UTC.** The 319 ready calculations included 239 first attempts, 70 timeout retries and 10 failure retries. Six [failed allocations](PAPERS_LEDGER_REVIEW/searches.md#claims-after-the-arc-outage) were excluded. The earlier Paper 2 preview counted 12 C01 and 23 C04 calculations before time and memory checks. The live settings need checking after opening.
 
 **2 January 2027 · 19:00:06 UTC.** ARC reported 239 first attempts, 70 timeout retries and 11 failure retries ready. No claim was unconfirmed. All 83 recorded Pruned searches passed the [individual score checks](#later-pruned-scores) by 19:08:41 UTC. Of 39 builds, 36 were complete. Of 55 pretraining comparisons, 41 were complete.
 
