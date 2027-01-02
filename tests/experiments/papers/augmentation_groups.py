@@ -28,14 +28,16 @@ GINKGO = ('ginkgo_hic', 'ginkgo_acsins', 'ginkgo_colloidal', 'ginkgo_titer')
 TASKS = (*GINKGO, 'flab_binding_adams', 'flab_expression_adams')
 STEP = retry.STEP
 ERROR = re.compile(
-    r'ValueError: (\w+)__ocv5f([0-4])s42 inner fold ([0-3]) failed to build a hybrid '
+    r'ValueError: (?P<search>\w+) inner fold (?P<inner>[0-3]) failed to build a hybrid '
     r'with representation count (?:[1-9]\d*|all), internal evaluator [\w.-]+\. '
     r'Cannot rank augmentation features\. Out-of-fold predictions failed\. '
-    r'ValueError: Cannot keep groups together in 3 folds for (\d+) training samples')
+    r'ValueError: Cannot keep groups together in 3 folds for (?P<count>\d+) training samples')
 
 
 def _failure(root, task, key, work, fold):
     """An earlier traceback in an appended log cannot explain a later failure."""
+    from experiments.reduction_record import source_path
+
     path = runner.log_path(root, task, STEP, key)
     if (work.get('log') != str(path) or work.get('rc') != 1 or not work.get('job')
             or work.get('fit_limit_reached')):
@@ -56,8 +58,10 @@ def _failure(root, task, key, work, fold):
     if not header.endswith(f'/search_unit.py {task} --fold {fold} --n-folds 5'):
         return None
     match = ERROR.fullmatch(error)
-    if match and match[1] == task and int(match[2]) == fold:
-        return int(match[3]), int(match[4])
+    # Compare the full name used for this task's saved scores. AUROC adds
+    # __auc1 to Adams binding. Adams expression and Ginkgo use no suffix.
+    if match and match['search'] == source_path(root, task, 5, fold).stem:
+        return int(match['inner']), int(match['count'])
 
 
 def _proof(root, cfg, task, key, work):

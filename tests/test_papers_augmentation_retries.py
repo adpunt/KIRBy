@@ -21,6 +21,118 @@ ERROR = (f'ValueError: {TASK}__ocv5f0s42 inner fold 0 failed to build a hybrid w
 HEADER = f'=== 2026-12-30 08:34:12 /bin/python -u /lib/search_unit.py {TASK} --fold 0 --n-folds 5\n'
 
 
+def _adams_log(root, fold, method, size):
+    task = 'flab_binding_adams'
+    key = aug.key(fold, method)
+    path = runner.log_path(root, task, groups.STEP, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = HEADER.replace(TASK, task).replace('--fold 0', f'--fold {fold}')
+    error = ERROR.replace(TASK, task).replace('f0s42', f'f{fold}s42__auc1').replace(
+        '92 training', f'{size} training')
+    path.write_text(header + error + '\n')
+    return path
+
+
+def test_adams_binding_matches_all_ten_reported_names_and_sizes(tmp_path):
+    root = tmp_path.resolve()
+    task = 'flab_binding_adams'
+    for fold, count in enumerate([1999, 1999, 2000, 1999, 1999]):
+        for method in ('capped', 'uncapped'):
+            path = _adams_log(root, fold, method, count)
+            work = dict(log=str(path), job='arc:45:host:68', rc=1)
+            assert groups._failure(root, task, aug.key(fold, method), work, fold) == (0, count)
+
+
+@pytest.mark.parametrize('wrong', ['s42', 's42__auc2', 's42__auc1__auc1', 's17__auc1'])
+def test_mismatched_adams_binding_name_rejects_earlier_correct_trace(tmp_path, wrong):
+    root = tmp_path.resolve()
+    path = _adams_log(root, 0, 'capped', 1999)
+    work = dict(log=str(path), job='arc:45:host:68', rc=1)
+    earlier = path.read_text()
+    path.write_text(earlier + earlier.replace('s42__auc1', wrong))
+    assert groups._failure(root, 'flab_binding_adams', KEY, work, 0) is None
+
+
+@pytest.mark.parametrize('task', [TASK, 'flab_expression_adams'])
+def test_regression_rejects_an_auroc_suffix(tmp_path, task):
+    root = tmp_path.resolve()
+    path = runner.log_path(root, task, groups.STEP, KEY)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    plain = (HEADER + ERROR).replace(TASK, task)
+    work = dict(log=str(path), job='arc:45:host:68', rc=1)
+    path.write_text(plain)
+    assert groups._failure(root, task, KEY, work, 0) == (0, 92)
+    path.write_text(plain.replace('s42', 's42__auc1'))
+    assert groups._failure(root, task, KEY, work, 0) is None
+
+
+def test_adams_review_replays_group_predictions_and_retains_attempts(
+        tmp_path, monkeypatch, capsys, matching_worker):
+    from experiments.noise import noise_helpers
+    from kirby.find_best_hybrid import nested_cv_outer_folds
+
+    task = 'flab_binding_adams'
+    run = ledger.PapersLedger(tmp_path.resolve() / 'run')
+    cfg = ledger.default_settings(run.root / 'cache', None)
+    cfg['open'][groups.STEP] = True
+    cfg['experiments_search'] = 'pruned'
+    cfg[search_start.TASKS] = [task]
+    run.init(plan.build_rows(datasets=[task]), cfg, pointer=False)
+    write_views(cfg, task)
+    plan_all_methods(run)
+    cfg = run.settings()
+    rng = np.random.default_rng(42)
+    data = dict(labels=np.arange(100) % 2, groups=np.repeat(np.arange(5), 20),
+                reps={v: rng.normal(size=(100, 2)) for v in full_search_audit._representations(task)},
+                augmentations={v: rng.normal(size=(100, 2)) for v in aug.donors(task)})
+    monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda name: (deepcopy(data), []))
+    folds = nested_cv_outer_folds(data['reps'], data['labels'], data['groups'], 5, 42, 'classification')
+    with run.locked():
+        row = run.row(task)
+        reps = run.stage_of(row, 'reps')
+        reps['units']['reps']['status'] = 'ok'
+        run.close_stage_if_done(task, reps)
+        units = run.stage_of(row, groups.STEP)['units']
+        for fold, (train, held) in enumerate(folds):
+            for method in ('capped', 'uncapped'):
+                log = _adams_log(run.root, fold, method, 40)
+                with monkeypatch.context() as patch:
+                    for k, v in ledger.settings_env(cfg, 'pruned').items():
+                        patch.setenv(k, v)
+                    patch.setenv('KIRBY_STANDARD_PRUNED', '1')
+                    patch.setenv('KIRBY_TUNE', '0')
+                    patch.setenv('KIRBY_PAPERS_RUN', str(run.root))
+                    patch.setenv(aug.VARIABLE, method)
+                    record = search_inputs.record(task, deepcopy(data), train, held, fold=fold,
+                                                  n=5, seed=42, suffix=None, method=method)
+                _, inputs = search_inputs._paths(cfg, task, 'pruned', fold, method)
+                assert inputs.stem == f'{task}__ocv5f{fold}s42__auc1'
+                inputs.parent.mkdir(exist_ok=True, parents=True)
+                inputs.write_text(json.dumps(record))
+                units[aug.key(fold, method)].update(
+                    status='failed', attempts=2 if fold < 2 else 1, seconds=14, rc=1,
+                    job='arc:45:host:68', log=str(log), error='Cannot rank augmentation features.')
+    before = run.path.read_bytes()
+    token = groups.review(run.root)
+    assert token and run.path.read_bytes() == before
+    out = capsys.readouterr().out
+    assert out.count('40 out-of-fold predictions verified') == 10
+    assert 'Group split failures matched | 10 | automatic retries 6 | need a reviewed retry 4' in out
+    assert 'other augmentation failures 0' in out
+    groups.review(run.root, token)
+    run.load()
+    assert run.settings() == cfg
+    for key, work in run.stage_of(run.row(task), groups.STEP)['units'].items():
+        fold, method = aug.parse(cfg, task, groups.STEP, key)
+        if method == 'none':
+            assert diag.REVIEW not in work and work['status'] == 'pending'
+        else:
+            assert work['attempts'] == (2 if fold < 2 else 1)
+            assert (diag.REVIEW in work) == (fold < 2)
+            if fold < 2:
+                assert retry.hold(run.root, cfg, task, groups.STEP, key, work) is None
+
+
 def _step(run):
     return run.stage_of(run.row(TASK), groups.STEP)
 
