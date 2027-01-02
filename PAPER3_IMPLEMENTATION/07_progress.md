@@ -1,5 +1,13 @@
 # 07. Progress
 
+## 2 January 2027 · Six failed ARC allocations before opening Paper 2
+
+A2 and G in progress. At 19:57:24 UTC Slurm confirmed no active Papers workers. Six earlier allocations had failed. The ledger still marked the six searches running. The 377 waiting jobs covered all 319 ready calculations. The [updated command](../PAPERS_ARC_NEXT.md#inside-the-arc-session-for-paper-2) at `cc1e95d9` reads the separate Slurm counts before asking the installer to check actual jobs again. The [status test](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx383f.log) allowed FAILED and TIMEOUT and stopped for a running worker or absent confirmation.
+
+The [eight local checks](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx387d.log) used the command at `cc1e95d9`, the worker at `86bad413` and the progress reader at `f60bfb6d`. With six simulated ended claims, the ledger offered 12 C01 calculations and 23 C04 calculations. General workers took both experiments. Repeating the opening preserved the settings and all attempts. No live opening is confirmed. The [master list tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx386a.log) include refusal on login nodes before claiming work. All 70 checks passed.
+
+The earlier [group check](../PAPERS_LEDGER_REVIEW/antibodies.md#flab-adams-binding-on-2-january) missed all ten reported Adams binding failures. The comparison now uses the complete search name including the AUROC suffix. The [25 private tests](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx385b.log) preserved the installed checks before a worker takes a retry. The [December commands](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/gx385a.log) passed 161 checks. Current ARC samples and predictions still need verification. No retry, change to job order or Paper 3 release.
+
 ## 2 January 2027 · Opening C01 and C04 in the December ledger
 
 A2 and G in progress. Adelaide asked to open Paper 2 and keep the existing general workers. At 19:00 UTC, ARC had six active workers, 320 ready calculations and 377 waiting jobs. The [Paper 2 preview](../PAPERS_LEDGER_REVIEW/paper2.md#which-tasks-have-enough-pruned-results-for-paper-2) reported no live Paper 2 work. All 83 recorded Pruned searches passed individual checks by 19:08:41 UTC. Four tasks had every required method on all five folds.
