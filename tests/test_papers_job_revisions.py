@@ -104,6 +104,31 @@ def test_waiting_jobs_other_runs_and_final_claims_allow_update(tmp_path, monkeyp
     assert current.path.read_bytes() == before
 
 
+@pytest.mark.parametrize('node', ['arc-login01', 'arc-login02.cluster', 'htc-login01'])
+def test_worker_stops_before_setup_on_login(tmp_path, node):
+    import os
+    from pathlib import Path
+    import subprocess
+
+    fake = tmp_path / 'hostname'
+    fake.write_text(f'#!/bin/bash\necho {node}\n')
+    fake.chmod(0o700)
+    (tmp_path / 'setup.sh').write_text('echo setup-started\nexit 7\n')
+    script = Path(__file__).resolve().parent / 'slurm_scripts/papers_worker.sh'
+    env = dict(os.environ, KIRBY_REPO=str(tmp_path), SLURM_JOB_ID='1234',
+               PATH=str(tmp_path) + os.pathsep + os.environ['PATH'])
+
+    def call(*args, view=''):
+        return subprocess.run(['bash', str(script), '--run', '/papers/december', *args],
+                              env=dict(env, KIRBY_VIEW_REQUEST=view), text=True, capture_output=True)
+
+    for stopped in (call(), call('--max-units', '1'), call('--dry-run', view='requested')):
+        assert stopped.returncode == 2 and not stopped.stdout
+        assert 'No work claimed.' in stopped.stderr
+    preview = call('--dry-run')
+    assert preview.returncode == 7 and preview.stdout.strip() == 'setup-started'
+
+
 @pytest.mark.parametrize('arguments, environment, expected', [
     (['--run', '/papers/december', '--max-units', '1'], '', '/papers/december'),
     (['--no-sync', '--run=/papers/december'], '/papers/other', '/papers/december'),
@@ -120,6 +145,9 @@ def test_worker_prints_the_requested_run(tmp_path, arguments, environment, expec
     (repo / 'tests/results').mkdir(parents=True)
     (repo / 'tests/results/CURRENT_PAPERS').write_text('/papers/november\n')
     (repo / 'setup.sh').write_text('git() { echo abc12345; }\n')
+    hostname = repo / 'hostname'
+    hostname.write_text('#!/bin/bash\necho arc-c297\n')
+    hostname.chmod(0o700)
     python = repo / 'python'
     python.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
     python.chmod(0o700)

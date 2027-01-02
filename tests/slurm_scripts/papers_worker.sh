@@ -11,6 +11,19 @@
 # The job name starts with kp, never x_/opig_/pc_, so setup.sh never redirects
 # it to the old experiments' worker. No git pull here: pull on the login node.
 set -uo pipefail
+# The shell can return to login after an allocation expires. Check the host
+# before setup or the first claim, even if an old Slurm variable remains.
+node=$(hostname) || exit 2
+if [[ "$node" =~ ^(arc|htc)-login[0-9]*([.]|$) ]]; then
+    preview=0
+    for argument in "$@"; do
+        [[ "$argument" == --dry-run ]] && preview=1
+    done
+    if [[ "$preview" == 0 || -n "${KIRBY_VIEW_REQUEST:-}" ]]; then
+        echo 'Login node. Start the Papers worker inside a compute allocation. No work claimed.' >&2
+        exit 2
+    fi
+fi
 REPO="${KIRBY_REPO:-/data/stat-ecr/scat9264/KIRBy}"
 [ -d "$REPO" ] || REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO" || exit 2
@@ -21,7 +34,7 @@ export PYTHONWARNINGS=ignore
 if [ -n "${KIRBY_VIEW_REQUEST:-}" ]; then
     python -u tests/slurm_scripts/papers_views.py "$@" || exit 1
 fi
-echo "papers job ${SLURM_JOB_ID:-local} cluster ${SLURM_CLUSTER_NAME:-?} node $(hostname) cpus ${SLURM_CPUS_PER_TASK:-?}${SLURM_MEM_PER_NODE:+ mem ${SLURM_MEM_PER_NODE}MB}  $(date)"
+echo "papers job ${SLURM_JOB_ID:-local} cluster ${SLURM_CLUSTER_NAME:-?} node $node cpus ${SLURM_CPUS_PER_TASK:-?}${SLURM_MEM_PER_NODE:+ mem ${SLURM_MEM_PER_NODE}MB}  $(date)"
 # Match ledger.resolve_run. An interactive --run overrides both defaults.
 papers_requested_run_path() {
     local requested="${KIRBY_PAPERS_RUN:-}"
